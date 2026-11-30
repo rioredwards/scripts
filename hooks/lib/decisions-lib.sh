@@ -1,7 +1,10 @@
 #!/bin/sh
-# decisions-lib.sh: the one client for OpenAI's Decisions API (/v1/decisions).
-# It answers yes/no questions about a text, each as a probability, with no
-# reason. Typical latency well under 1s. Shared by every hook that judges with
+# decisions-lib.sh: the shared client for OpenAI's Decisions API (/v1/decisions).
+# It sends yes/no questions (`predicate`) only, each answered as a probability
+# with no reason. The API itself also has `choice` (pick one option) and
+# `score`; screenshot-enrich sends `choice` on its own until this client does.
+# Agents: load the utils:decisions-api skill before judging what the API can do.
+# Typical latency well under 1s. Shared by every hook that judges with
 # it (attention-judge), so the key, endpoint, timeout and error
 # handling live here once.
 #

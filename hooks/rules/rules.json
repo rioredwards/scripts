@@ -638,6 +638,16 @@
       },
       "do": "deny",
       "text": "BLOCKED: `grumbo-gate ack` (the Seen tap that restarts the 5-day switch) and `grumbo-gate answer` (Keep or Undo on a trial) are Rio's own taps on Rio's Day, so an agent shell may not run them against real state, in any mode (hard rule 3, the referee: the 5-day switch and the judging are only his to apply). Skip it and log one `pm_inbox.py add grumbo ask` line. `status`, `start`, `end`, `lists` and `answers` stay open, and a test may point the gate at temporary state with GRUMBO_GATE_STATE=<path outside ~/.local/state>. This is an automated gate, not a denial from Rio."
+    },
+    {
+      "id": "decisions-api-skill-first",
+      "on": "tool",
+      "match": {
+        "tool": "^(Bash|exec_command|shell|Write|Edit|MultiEdit|apply_patch)$",
+        "content": "(/v1/decisions\\b|api\\.typesafe\\.ai)"
+      },
+      "do": "remind",
+      "text": "This touches OpenAI's Decisions API or Jev (TypeSafe). Both are newer than your training, so what you remember about them is a guess. If you have not loaded the `utils:decisions-api` skill this session, load it before designing or judging a call: it links the official guide (request shape), Rio's client, the daily cap and working callers. A miss in a few tries is your setup until shown otherwise. This call runs."
     }
   ]
 }

@@ -448,6 +448,27 @@ class RulesTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0)
                     self.assertNotIn("Em dashes", result.stdout)
 
+    def test_decisions_api_calls_point_to_the_skill(self):
+        """A call to the Decisions API or Jev reminds the agent to load the skill; a mention being removed does not."""
+        hits = [
+            ("claude", "Bash", {"command": "curl https://api.openai.com/v1/decisions -d @q.json"}),
+            ("claude", "Write", {"file_path": "t.py", "content": "URL = 'https://api.typesafe.ai/v1/systemone'"}),
+            ("codex", "exec_command", {"cmd": "curl https://api.openai.com/v1/decisions -d @q.json"}),
+        ]
+        quiet = [
+            ("claude", "Bash", {"command": "ls hooks/lib"}),
+            ("claude", "Edit", {"file_path": "t.py", "old_string": "https://api.openai.com/v1/decisions", "new_string": "URL"}),
+        ]
+        for agent, name, data in hits:
+            with self.subTest(hit=data):
+                result = self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent)
+                self.assertEqual(result.returncode, 0)
+                self.assertIn("utils:decisions-api", result.stdout)
+        for agent, name, data in quiet:
+            with self.subTest(quiet=data):
+                result = self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent)
+                self.assertNotIn("utils:decisions-api", result.stdout)
+
     def test_dev_null_redirect_is_not_a_write(self):
         home = "/Users/rio" + "redwards/"
         reads = [
