@@ -129,6 +129,11 @@ def tools(health):
             name = os.path.basename(f)
             h, why = checked(health, "tool", name)
             out.append(entry(name, "tool", real, "run by hand or by another tool", health=h, reason=why))
+    # A tool-check line for something outside ~/scripts and ~/tools (a CLI, a named check) is a piece too:
+    # without an entry, its first failure stopped the whole catalog.
+    for kind, name in sorted(k for k in health if k[0] == "tool"):
+        h, why = checked(health, kind, name)
+        out.append(entry(name, "tool", p("scripts/tool-inventory"), "checked nightly by tool-check", health=h, reason=why))
     return out
 
 def launchd(health):

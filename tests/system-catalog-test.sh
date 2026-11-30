@@ -193,6 +193,11 @@ os.remove(os.path.join(H, ".codex/automations/a-badshape/automation.toml"))
 for bad, err in (("[BROKE] launchd job launchctl - list failed", "match no catalog entry"), ("[BROKE] tool check inventory - check crashed", "unrecognized")):
     put("Library/Logs/tool-check/2026-11-19.log", "Tool check: (h) 2026-11-19 03:22:15\n\n%s\n" % bad)
     check((r := run()).returncode != 0 and err in r.stderr and open(OUT).read() == first, "fails loudly, old file kept: " + bad)
+put("Library/Logs/tool-check/2026-11-19.log", "Tool check: (h) 2026-11-19 03:22:15\n\n[BROKE] tool named-check - exit 1\n[ok   ] tool some-cli\n")
+r = run()
+named = {e["name"]: e for e in json.load(open(OUT))["entries"] if e["kind"] == "tool"}
+check(r.returncode == 0 and named.get("named-check", {}).get("health") == "failing" and named.get("some-cli", {}).get("health") == "ok", "a failing check that is no file in ~/scripts gets its own entry instead of stopping the catalog")
+first = open(OUT).read()
 for day in ("18", "19"):
     os.remove(os.path.join(H, "Library/Logs/tool-check/2026-11-%s.log" % day))
 r = run()
