@@ -185,6 +185,26 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual('My notes', sidecar.read_text())
         self.decide.assert_not_called()
 
+    def test_gives_up_after_three_failed_tries(self):
+        self.worker.initialize()
+        self.image()
+        self.decide.return_value = {'answers': [{'type': 'refusal', 'name': 'category'}]}
+        self.assertEqual(1, self.ready())
+        for now in (500., 900., 1300., 1700.):
+            m.time.time.return_value = now
+            self.worker.scan()
+        self.assertEqual(3, self.decide.call_count)
+        self.assertEqual(0, self.worker.scan())
+        self.assertEqual('failed', self.worker.db.execute('SELECT status FROM files').fetchone()[0])
+
+    def test_deleted_image_is_not_outstanding(self):
+        self.worker.initialize()
+        path = self.image()
+        self.ocr.side_effect = RuntimeError('cannot read image')
+        self.assertEqual(1, self.ready())
+        path.unlink()
+        self.assertEqual(0, self.worker.scan())
+
     def test_refusal_is_visible_not_guessed(self):
         self.worker.initialize()
         self.image()

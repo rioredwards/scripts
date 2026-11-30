@@ -21,6 +21,7 @@ import urllib.request
 HERE = Path(__file__).resolve()
 LABEL = 'com.rioredwards.screenshot-enrich'
 STATE = Path.home() / 'Library/Application Support/screenshot-enrich'
+MAX_ATTEMPTS = 3
 OCR = Path.home() / 'dev/click-tool/ocr-json'
 TAG_ATTR = 'com.apple.metadata:_kMDItemUserTags'
 CATEGORIES = {
@@ -149,6 +150,9 @@ class Worker:
         if 'published' not in [r[1] for r in self.db.execute('PRAGMA table_info(files)')]:
             self.db.execute('ALTER TABLE files ADD COLUMN published TEXT')
             self.db.commit()
+        if 'attempts' not in [r[1] for r in self.db.execute('PRAGMA table_info(files)')]:
+            self.db.execute('ALTER TABLE files ADD COLUMN attempts INTEGER DEFAULT 0')
+            self.db.commit()
         row = self.db.execute("SELECT value FROM settings WHERE key='folder'").fetchone()
         if row and row[0] != str(self.folder):
             raise RuntimeError('State belongs to another screenshot folder')
@@ -222,24 +226,31 @@ class Worker:
                                     (path.name, info.st_size, info.st_mtime_ns, now))
                 continue
             if (row['size'], row['mtime']) != (info.st_size, info.st_mtime_ns):
-                self.save(path.name, size=info.st_size, mtime=info.st_mtime_ns, seen=now,
-                          retry=0, text=None, decision=None, vision=None)
+                self.save(path.name, size=info.st_size, mtime=info.st_mtime_ns, seen=now, status='pending',
+                          retry=0, attempts=0, text=None, decision=None, vision=None)
+                continue
+            if row['status'] == 'failed':
                 continue
             if now - row['seen'] < 3 or now - info.st_mtime < 3 or row['retry'] > now:
                 continue
             try:
                 self.process(path, row)
             except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-                self.save(path.name, error=str(exc), retry=now + 300)
-                print('screenshot-enrich: %s: %s' % (path.name, exc), file=sys.stderr, flush=True)
+                # Each retry can be a paid call: give up after MAX_ATTEMPTS; `status` still lists it.
+                attempts = (row['attempts'] or 0) + 1
+                gave_up = attempts >= MAX_ATTEMPTS
+                self.save(path.name, error=str(exc), retry=now + 300, attempts=attempts,
+                          status='failed' if gave_up else 'pending')
+                print('screenshot-enrich: %s: %s%s' % (path.name, exc, ' (gave up after %d tries)' % attempts if gave_up else ''),
+                      file=sys.stderr, flush=True)
                 errors += 1
             processed += 1
             if processed >= 8:
                 break
         # Retry cooldown must not make unresolved processing failures look healthy.
-        outstanding = self.db.execute(
-            "SELECT count(*) FROM files WHERE status='pending' AND error IS NOT NULL"
-        ).fetchone()[0]
+        # A deleted or renamed image can never be finished, so it is not outstanding.
+        outstanding = sum((self.folder / r[0]).is_file() for r in self.db.execute(
+            "SELECT name FROM files WHERE status='pending' AND error IS NOT NULL"))
         return max(errors, outstanding)
 
     def status(self):
