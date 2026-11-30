@@ -1,0 +1,56 @@
+#!/bin/sh
+# screen-pass: a Claude session's 5-minute pass to drive Rio's screen on the MacBook.
+#
+#   screen-pass grant <session>   Rio said yes: write the pass, overlay on, log one line
+#   screen-pass live <session>    exit 0 and print seconds left if the pass is live
+#   screen-pass any               exit 0 if any session holds a live pass
+#   screen-pass end [<session>]   end one pass (or all, the hotkey) and hide the overlay
+#
+# Pass files: ~/.cache/automation-guard/pass/<session>, holding the expiry epoch.
+# Log: ~/.local/state/agent-hooks/screen-pass.log, one line per pass (and per error),
+# trimmed to its newest 500 lines once it passes 1000.
+set -u
+SECS="${SCREEN_PASS_SECS:-300}"
+dir="$HOME/.cache/automation-guard/pass"
+log="$HOME/.local/state/agent-hooks/screen-pass.log"
+cue="$HOME/scripts/automation-cue.sh"
+now="$(date +%s)"
+
+note() {
+  mkdir -p "$(dirname "$log")"
+  printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$log"
+  [ "$(wc -l <"$log")" -gt 1000 ] && { tail -n 500 "$log" >"$log.tmp" && mv "$log.tmp" "$log"; }
+  return 0
+}
+expiry() { cat "$dir/$1" 2>/dev/null; }
+
+case "${1:-}" in
+  grant)
+    [ -n "${2:-}" ] || { echo "screen-pass: grant needs a session id" >&2; exit 1; }
+    mkdir -p "$dir" && printf '%s\n' "$((now + SECS))" >"$dir/$2" || { note "ERROR cannot write pass for $2"; exit 1; }
+    note "grant session=$2 secs=$SECS"
+    "$cue" start "$SECS" >/dev/null 2>&1 || note "ERROR overlay start failed"
+    ;;
+  live)
+    e="$(expiry "${2:-}")"
+    [ -n "$e" ] && [ "$e" -gt "$now" ] || exit 1
+    echo "$((e - now))"
+    ;;
+  any)
+    for f in "$dir"/*; do
+      [ -f "$f" ] && [ "$(cat "$f")" -gt "$now" ] && exit 0
+    done
+    exit 1
+    ;;
+  end)
+    if [ -n "${2:-}" ]; then
+      rm -f "$dir/$2"
+      "$0" any && exit 0 # another session's pass still owns the overlay
+    else
+      rm -f "$dir"/*
+    fi
+    note "end session=${2:-all}"
+    "$cue" stop >/dev/null 2>&1 || note "ERROR overlay stop failed"
+    ;;
+  *) echo "usage: screen-pass grant|live|any|end" >&2; exit 1 ;;
+esac

@@ -8,8 +8,12 @@
 # to remember to wrap itself. This hook covers shell and native computer-control
 # calls automatically.
 #
-# NON-BLOCKING by design: it never prompts and never denies (that would fight
-# Rio's global bypassPermissions mode). It only makes GUI automation *visible*.
+# It never denies. It makes GUI automation *visible*, and on the MacBook, while
+# Rio is typing there, a Claude Bash command that drives the screen first gets a
+# permission prompt (PreToolUse "ask", Rio 2026-11-30: "I never approved screen
+# control"). His yes starts a 5-minute pass for that session (lib/screen-pass):
+# overlay on, no further prompts until it expires. The hotkey ends it. The Mac
+# Mini never prompts.
 #
 # Wiring: same script on four events, dispatching on hook_event_name:
 #   PreToolUse  (matcher *) → cue up   if the command drives the GUI
@@ -41,6 +45,7 @@ cue="$HOME/scripts/automation-cue.sh"
 [ -x "$cue" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
+pass="$(cd "$(dirname "$0")" && pwd)/lib/screen-pass"
 inflight="$HOME/.cache/automation-guard/inflight"
 stale_min="${AGENT_AUTOMATION_CUE_STALE:-5}"
 
@@ -48,17 +53,21 @@ INPUT="$(cat)"
 EVENT="$(printf '%s' "$INPUT" | jq -r '.hook_event_name // empty' 2>/dev/null)"
 CMD="$(printf '%s' "$INPUT" | jq -r '.tool_input.command // .tool_input.cmd // empty' 2>/dev/null)"
 TOOL="$(printf '%s' "$INPUT" | jq -r '.tool_name // empty' 2>/dev/null)"
+SID="$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)"
 CALL_ID="$(printf '%s' "$INPUT" | jq -r '.tool_use_id // .tool_call_id // empty' 2>/dev/null)"
 
 # A stranded overlay is worse than a missing one, so sweep on every event.
 mkdir -p "$inflight"
 expired="$(find "$inflight" -type f -mmin "+$stale_min" -print -delete 2>/dev/null)"
-if [ -n "$expired" ] && [ -z "$(ls -A "$inflight" 2>/dev/null)" ]; then
+if [ -n "$expired" ] && [ -z "$(ls -A "$inflight" 2>/dev/null)" ] && ! "$pass" any; then
   "$cue" stop >/dev/null 2>&1
 fi
 
 cue_down() {
   rm -f "$inflight"/* 2>/dev/null
+  # A live pass keeps the overlay up until it expires or the hotkey ends it.
+  "$pass" live "$SID" >/dev/null && [ "$EVENT" != SessionEnd ] && exit 0
+  [ "$EVENT" = SessionEnd ] && [ -n "$SID" ] && exec "$pass" end "$SID"
   "$cue" stop >/dev/null 2>&1
   exit 0
 }
@@ -72,9 +81,14 @@ esac
 # invisible agent taking over the screen is not. The cue script itself and
 # anything that already wraps its own cue must not match.
 drives_gui() {
+  WHY="uses the mouse, keyboard or screen"
   case "$1" in
-    *automation-cue*) return 1 ;;
+    *automation-cue* | *screen-pass*) return 1 ;;
   esac
+
+  # Rio's tour CLI drives his live browser.
+  printf '%s' "$1" | "$(dirname "$0")/lib/cmd-invokes" 'tour\s+(run|probe)' &&
+    { WHY="runs a guided tour in his browser"; return 0; }
 
   invokes="$(dirname "$0")/lib/cmd-invokes"
   printf '%s' "$1" | "$invokes" \
@@ -86,14 +100,69 @@ drives_gui() {
   # Opening a file, app or deeplink can front another app. Arguments named
   # "open" are inert; the shared parser checks command position.
   printf '%s' "$1" | "$invokes" 'open' &&
-    return 0
+    { WHY="opens an app or file, which can pull it forward"; return 0; }
 
   # AppleScript that types, clicks, fronts an app, or throws up a dialog.
   # `display notification` is deliberately excluded: it steals nothing.
-  printf '%s' "$1" | "$invokes" 'osascript' &&
-    printf '%s' "$1" | grep -Eq 'System Events|keystroke|key code|display dialog|to activate|click at|perform action' && return 0
+  if printf '%s' "$1" | "$invokes" 'osascript'; then
+    printf '%s' "$1" | grep -Eq 'System Events|keystroke|key code|display dialog|activate|click at|perform action' &&
+      { WHY="runs AppleScript that brings an app forward or clicks"; return 0; }
+    # `osascript script.applescript`: judge the file, not the command text. An
+    # unreadable script cannot be judged, so it counts.
+    f="$(printf '%s' "$1" | grep -Eo "[^[:space:]'\"]+\.(applescript|scpt|js)" | head -1)"
+    f="${f/#\~/$HOME}"
+    if [ -n "$f" ]; then
+      if [ -r "$f" ]; then
+        grep -Eaq 'System Events|keystroke|key code|display dialog|activate|click at|perform action|\.frontmost|\.focus\(' "$f" || return 1
+      fi
+      WHY="runs an AppleScript file that brings an app forward or clicks"
+      return 0
+    fi
+  fi
 
   return 1
+}
+
+# On the MacBook with Rio typing there: stdout is the seat line, status 0. Any
+# other Mac, or Rio elsewhere, is status 1. A broken probe is logged loudly and
+# counts as "Rio may be here", so a screen command still asks.
+rio_at_this_macbook() {
+  local host seat
+  host="$(scutil --get LocalHostName 2>/dev/null)"
+  host="${SEAT_HOST:-$host}"
+  case "$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')" in
+    *macbook*) ;;
+    *) return 1 ;;
+  esac
+  if ! seat="$("$(dirname "$0")/../agent-context/seat.sh" 2>&1)"; then
+    pass_error "seat probe failed: $seat"
+    return 0
+  fi
+  case "$seat" in
+    *"agent workstation"*) return 1 ;; # on both Macs: the MacBook can be taken over
+    "Seat: MacBook Air. Rio is typing here"*) return 0 ;;
+  esac
+  return 1
+}
+
+pass_error() {
+  mkdir -p "$HOME/.local/state/agent-hooks"
+  printf '%s ERROR guard: %s\n' "$(date -u +%FT%TZ)" "$*" >>"$HOME/.local/state/agent-hooks/screen-pass.log"
+  echo "automation-guard: $*" >&2
+}
+
+# Ask Rio before the command runs. The prompt shows the command with the grant
+# in front, so a yes runs the grant first (overlay up, pass written) and a no
+# runs nothing and leaves no pass.
+ask_for_pass() {
+  local grant out
+  grant="\"$pass\" grant '$SID'; "
+  out="$(printf '%s' "$INPUT" | jq -c --arg g "$grant" --arg why "$WHY" '{hookSpecificOutput: {
+      hookEventName: "PreToolUse", permissionDecision: "ask",
+      permissionDecisionReason: ("Rio is at this MacBook and this command " + $why + ". Yes gives this session 5 minutes of screen control with the hands-off overlay on. End it early with Cmd+Opt+Ctrl+Shift+Delete."),
+      updatedInput: (.tool_input | .command = ($g + .command))}}')" ||
+    { pass_error "could not build the ask for $SID"; return 1; }
+  printf '%s\n' "$out"
 }
 
 # Native CUA input is JavaScript, not a shell command. Classify by the tool
@@ -105,6 +174,17 @@ case "$TOOL" in
   *) [ -n "$CMD" ] && drives_gui "$CMD" || exit 0 ;;
 esac
 
+# Claude shell commands at Rio's MacBook need a pass. A live pass for this
+# session lets the command through with the overlay held for the pass's rest.
+ttl="$((stale_min * 60))"
+if [ "$EVENT" = PreToolUse ] && [ "$TOOL" = Bash ] && [ -n "$SID" ] && rio_at_this_macbook; then
+  if left="$("$pass" live "$SID")"; then
+    ttl="$left"
+  else
+    ask_for_pass && exit 0
+  fi
+fi
+
 # IDs distinguish overlapping identical calls. Older hook payloads without an
 # ID retain the command-based key used by the original guard.
 key="${CALL_ID:+call:$CALL_ID}"
@@ -114,12 +194,12 @@ marker="$inflight/$(printf '%s' "$key" | md5 -q 2>/dev/null || printf '%s' "$key
 case "$EVENT" in
   PreToolUse)
     : >"$marker"
-    "$cue" start "$((stale_min * 60))" >/dev/null 2>&1
+    "$cue" start "$ttl" >/dev/null 2>&1
     ;;
   PostToolUse)
     rm -f "$marker" 2>/dev/null
     # Another GUI command may still be running in a parallel tool call.
-    [ -z "$(ls -A "$inflight" 2>/dev/null)" ] && "$cue" stop >/dev/null 2>&1
+    [ -z "$(ls -A "$inflight" 2>/dev/null)" ] && ! "$pass" any && "$cue" stop >/dev/null 2>&1
     ;;
 esac
 
