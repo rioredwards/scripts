@@ -36,6 +36,22 @@ done
 for c in "osascript -e 'return 1'" "osascript $home/quiet.applescript" "ls" "git commit -m 'tour run'"; do
   asks A "$c" && fail "asked: $c"
 done
+# Naming the cue or the pass buys nothing; plain cue/pass calls are neither asked nor denied.
+asks A "osascript -e 'tell application \"Chrome\" to activate' # screen-pass" || fail "screen-pass comment skipped the ask"
+asks A "open -a Safari # automation-cue" || fail "automation-cue comment skipped the ask"
+for c in "$HOME/scripts/automation-cue.sh start" "automation-cue.sh stop" "automation-cue.sh tune 3" "$pass end" "$pass live A" "$pass any"; do
+  [ -z "$(run PreToolUse A "$c")" ] || fail "plain cue/pass call judged: $c"
+done
+# A session granting itself a pass is denied, here or at the Mini, Rio there or not.
+for h in Rios-MacBook-Air Rios-Mac-Mini; do
+  for c in "$pass grant A" "sh $pass grant A" "ls; screen-pass grant A"; do
+    reset; SEAT_HOST=$h run PreToolUse A "$c" | jq -e '.hookSpecificOutput.permissionDecision=="deny" and (.hookSpecificOutput.permissionDecisionReason|length>20)' >/dev/null || fail "grant not denied ($h): $c"
+    [ -z "$(ls "$home/.cache/automation-guard/pass" 2>/dev/null)" ] || fail "pass written by denied grant"
+  done
+done
+SEAT_LOCAL_IDLE=500 run PreToolUse A "$pass grant A" | grep -q '"deny"' || fail "grant not denied with Rio away"
+[ -z "$(run PreToolUse A "echo screen-pass grant")" ] || fail "mere mention denied"
+reset
 # Yes: running the prompt's command text grants the pass and raises the overlay.
 reset
 cmd="$(run PreToolUse A 'tour run' | jq -r .hookSpecificOutput.updatedInput.command)"

@@ -8,7 +8,9 @@
 # to remember to wrap itself. This hook covers shell and native computer-control
 # calls automatically.
 #
-# It never denies. It makes GUI automation *visible*, and on the MacBook, while
+# It only denies one thing: a session's own `screen-pass grant`, since a pass is
+# Rio's yes to give (the hook's own grant after his yes is never judged here).
+# Otherwise it makes GUI automation *visible*, and on the MacBook, while
 # Rio is typing there, a Claude Bash command that drives the screen first gets a
 # permission prompt (PreToolUse "ask", Rio 2026-11-30: "I never approved screen
 # control"). His yes starts a 5-minute pass for that session (lib/screen-pass):
@@ -78,13 +80,11 @@ esac
 
 # Does this command move the pointer, press keys, read the screen, or bring an
 # app forward? Biased to over-match: a spurious overlay flash is cheap, an
-# invisible agent taking over the screen is not. The cue script itself and
-# anything that already wraps its own cue must not match.
+# invisible agent taking over the screen is not. Naming the cue script or
+# screen-pass buys nothing: the same triggers judge every command, and the plain
+# `automation-cue.sh` / `screen-pass` calls match none of them.
 drives_gui() {
   WHY="uses the mouse, keyboard or screen"
-  case "$1" in
-    *automation-cue* | *screen-pass*) return 1 ;;
-  esac
 
   # Rio's tour CLI drives his live browser.
   printf '%s' "$1" | "$(dirname "$0")/lib/cmd-invokes" 'tour\s+(run|probe)' &&
@@ -164,6 +164,16 @@ ask_for_pass() {
     { pass_error "could not build the ask for $SID"; return 1; }
   printf '%s\n' "$out"
 }
+
+# A pass is Rio's yes, never a session's own doing. Denied on every machine,
+# Rio at the keyboard or not. (The hook's grant is prepended after this check.)
+if [ "$EVENT" = PreToolUse ] && [ "$TOOL" = Bash ] &&
+  printf '%s' "$CMD" | "$(dirname "$0")/lib/cmd-invokes" '(?:(?:ba|z)?sh\s+)?(?:\S*/)?screen-pass\s+grant'; then
+  jq -nc '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
+    permissionDecisionReason: "A screen pass is Rio'"'"'s yes to give. Run the screen command itself; at his MacBook he will be asked, and a yes starts the pass."}}' ||
+    pass_error "could not build the deny for $SID"
+  exit 0
+fi
 
 # Native CUA input is JavaScript, not a shell command. Classify by the tool
 # name so every native call raises the cue before the tool executes.
