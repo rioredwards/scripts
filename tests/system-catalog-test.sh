@@ -111,7 +111,9 @@ put("Library/Logs/tool-check/2026-11-19.log", "\n".join([
     "[BROKE] tool list unlisted - not inventoried: add a line to tool-inventory", "[ok   ] tool tool-one", "[ok   ] launchd job nightly",
     "[ok   ] Desktop task t-on", ""]))
 with open(os.path.join(W, "pm2.json"), "w") as f:
-    f.write("[PM2] banner\n" + json.dumps([{"name": "up", "pm2_env": {"status": "online", "pm_cwd": "/x"}}, {"name": "down", "pm2_env": {"status": "stopped"}}]))
+    f.write("[PM2] banner\n" + json.dumps([{"name": "up", "pm2_env": {"status": "online", "pm_cwd": "/x"}}, {"name": "down", "pm2_env": {"status": "stopped"}},
+                                         {"name": "once-ok", "pm2_env": {"status": "stopped", "autorestart": False, "exit_code": 0}},
+                                         {"name": "once-bad", "pm2_env": {"status": "stopped", "autorestart": False, "exit_code": 1}}]))
 
 fails = []
 
@@ -159,6 +161,7 @@ check(nj("a-paused-stale")["health"] == "not checked" and "paused" in nj("a-paus
 check("no run record" in nj("a-hb")["reason"], "heartbeat with no automation_runs row says its ok is unverified for finishing")
 check(not any("no check yet" in e["reason"] for e in cat["entries"] if e["kind"] == "nightly job"), "no nightly job says no check yet")
 check(by[("pm2 process", "up")]["health"] == "ok" and by[("pm2 process", "down")]["health"] == "failing", "pm2 health")
+check(by[("pm2 process", "once-ok")]["health"] == "ok" and "one-time" in by[("pm2 process", "once-ok")]["reason"] and by[("pm2 process", "once-bad")]["health"] == "failing", "a one-time pm2 job that finished cleanly is ok; one that exited nonzero is failing")
 check(cat["sources"]["toolCheck"]["at"].startswith("2026-11-19T03:22:15"), "tool-check run time recorded")
 check(all(e["lastAudited"] == "" and e["health"] in ("ok", "failing", "not checked") for e in cat["entries"]), "entry fields")
 check(len(cat["generatedAt"]) > 10, "generatedAt")

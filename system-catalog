@@ -162,9 +162,13 @@ def pm2():
         raw = r.stdout
     out = []
     for d in json.loads(raw.strip().splitlines()[-1]):
-        status = d["pm2_env"]["status"]
-        out.append(entry(d["name"], "pm2 process", d["pm2_env"].get("pm_cwd") or d["pm2_env"].get("cwd", ""), "always on (pm2)",
-                         health=OK if status == "online" else FAIL, reason="pm2 status: " + status))
+        env = d["pm2_env"]
+        status = env["status"]
+        # Started with no restart, stopped, exit 0: a one-time job that finished, not an always-on process that went down.
+        once = status == "stopped" and env.get("autorestart") is False and env.get("exit_code") == 0
+        out.append(entry(d["name"], "pm2 process", env.get("pm_cwd") or env.get("cwd", ""), "one-time job (pm2)" if once else "always on (pm2)",
+                         health=OK if status == "online" or once else FAIL,
+                         reason="one-time job, finished with exit 0" if once else "pm2 status: " + status, keep_reason=once))
     return out
 
 def scheduled_tasks(health):
