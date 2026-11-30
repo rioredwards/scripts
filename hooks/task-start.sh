@@ -12,7 +12,14 @@ command -v jq >/dev/null 2>&1 || exit 0
 INPUT="$(cat)"
 hook_is_delegate "$INPUT" && exit 0
 # Background events (task notifications, reminders) arrive as prompts too; they start nothing.
-case "$(printf '%s' "$INPUT" | jq -r '.prompt // ""' 2>/dev/null)" in '<task-notification'*|'<system-reminder'*) exit 0 ;; esac
+PROMPT="$(printf '%s' "$INPUT" | jq -r '.prompt // ""' 2>/dev/null)"
+case "$PROMPT" in '<task-notification'*|'<system-reminder'*) exit 0 ;; esac
+
+# A healthy personal connection says nothing about work inbox access.
+MAIL_CONTEXT=""
+if printf '%s\n' "$PROMPT" | grep -Eiq '(^|[^[:alnum:]_])(work|straightaway( cocktails)?|SA)[[:space:]-]+(e-?mails?|mail(box)?|gmail|inbox)([^[:alnum:]_]|$)|rio@straightawaycocktails\.com([^[:alnum:]_.-]|$)'; then
+  MAIL_CONTEXT='For access to Rio’s work email, check the work account with `gws gmail` first. For an access question, use `gws gmail users getProfile --params '\''{"userId":"me"}'\''` and verify `rio@straightawaycocktails.com`. The Gmail connector can be signed into either account, and `gog` uses personal Gmail. '
+fi
 
 # Detached HEAD: work built here lands on no branch (I-167). One loud line, once per session;
 # silent on a branch, outside a git repo, or after the first warning.
@@ -28,5 +35,5 @@ if [ -n "$CWD" ] && [ -d "$CWD" ] && git -C "$CWD" rev-parse --git-dir >/dev/nul
   fi
 fi
 
-jq -nc --arg c "${WARN}If this message starts a task, or asks about work in other sessions (what was asked, decided, done, or why; follow-ups too): load the \`utils:sesh\` skill before other work or answering, using its \`--topic <task>\` mode for a task, and read at its depth, since how it was last done beats docs, defaults, and guesses. Not for replies or questions about this session alone. \`utils:sesh\` is a skill name, not a shell command; its CLI is \`session-handoff\`. Non-trivial task: suggest \`/core:loop\` first." \
+jq -nc --arg c "${WARN}${MAIL_CONTEXT}If this message starts a task, or asks about work in other sessions (what was asked, decided, done, or why; follow-ups too): load the \`utils:sesh\` skill before other work or answering, using its \`--topic <task>\` mode for a task, and read at its depth, since how it was last done beats docs, defaults, and guesses. Not for replies or questions about this session alone. \`utils:sesh\` is a skill name, not a shell command; its CLI is \`session-handoff\`. Non-trivial task: suggest \`/core:loop\` first." \
   '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$c}}'

@@ -174,6 +174,21 @@ class SharedHooks(unittest.TestCase):
         r = self.run_hook('task-start.sh', {'session_id': 's', 'prompt': '<task-notification>done</task-notification>'})
         self.assertEqual(r.stdout, '')
 
+    def test_work_email_prompt_routes_to_work_account(self):
+        for prompt in (
+            'can you access my work email?',
+            'Search my Straightaway inbox for Carla’s reply',
+            'Can you read email for rio@straightawaycocktails.com?',
+        ):
+            with self.subTest(prompt=prompt):
+                r = self.run_hook('task-start.sh', {'prompt': prompt})
+                context = json.loads(r.stdout)['hookSpecificOutput']['additionalContext']
+                self.assertIn('gws gmail users getProfile', context)
+                self.assertIn('rio@straightawaycocktails.com', context)
+
+        r = self.run_hook('task-start.sh', {'prompt': 'Can you check my personal Gmail?'})
+        self.assertNotIn('gws gmail', r.stdout)
+
     def test_daily_call_cap_stops_calls_loudly(self):
         """A runaway replay cannot spend the month: past the per-day cap the lib refuses and
         says why, and the cap is raised on purpose with one env var."""
