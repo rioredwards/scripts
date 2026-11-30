@@ -458,6 +458,7 @@ class RulesTests(unittest.TestCase):
         quiet = [
             ("claude", "Bash", {"command": "ls hooks/lib"}),
             ("claude", "Edit", {"file_path": "t.py", "old_string": "https://api.openai.com/v1/decisions", "new_string": "URL"}),
+            ("claude", "Bash", {"command": "git commit -m 'client: note /v1/decisions types'"}),
         ]
         for agent, name, data in hits:
             with self.subTest(hit=data):

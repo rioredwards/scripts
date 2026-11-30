@@ -646,6 +646,7 @@
         "tool": "^(Bash|exec_command|shell|Write|Edit|MultiEdit|apply_patch)$",
         "content": "(/v1/decisions\\b|api\\.typesafe\\.ai)"
       },
+      "unless": "\\bgit\\s+commit\\b",
       "do": "remind",
       "text": "This touches OpenAI's Decisions API or Jev (TypeSafe). Both are newer than your training, so what you remember about them is a guess. If you have not loaded the `utils:decisions-api` skill this session, load it before designing or judging a call: it links the official guide (request shape), Rio's client, the daily cap and working callers. A miss in a few tries is your setup until shown otherwise. This call runs."
     }
