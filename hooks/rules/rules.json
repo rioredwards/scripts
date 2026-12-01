@@ -247,7 +247,7 @@
         "input": "."
       },
       "do": "remind",
-      "text": "Rio's automations (launchd, cron, scheduled tasks) run on the Mac Mini, and desktop scheduled tasks land in the app hosting this session. Check the `Machine:` line in your context first; on the MacBook, install it on the Mini over `ssh mini` instead. Nudge, not a block."
+      "text": "Rio's automations (launchd, cron, scheduled tasks) run on the Mac Mini, and desktop scheduled tasks land in the app hosting this session. Check the `Machine:` line in your context first; on the MacBook, install it on the Mini over `ssh mini` instead. Temporary task (one night, one trial)? A repeating schedule has no end date and no unattended run can switch a task off (the app wants a person), so it outlives its job, as three one-night babysitters did after Nov 27. Prefer a loop inside a session (`/loop`), which ends with that session, or a one-time `fireAt` task, which switches itself off. If it must repeat, give its prompt a cutoff so late runs do nothing, and set Rio a reminder dated for its end (`utils:route`). Nudge, not a block."
     },
     {
       "id": "no-draft-pr",
