@@ -215,6 +215,18 @@ def period_ms(rrule, name):
 # 349s. Three times that, rounded up to a quarter hour, is the line between "running now" and "stuck".
 QUIET_LIMIT_S = 900
 
+def open_facts(path):
+    """What the OS says about a database SQLite could not open, so a failure that only happens at night names its cause."""
+    facts = []
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            with open(path + suffix, "rb"):
+                facts.append("%s readable, %d bytes" % (suffix or "file", os.path.getsize(path + suffix)))
+        except OSError as e:
+            facts.append("%s: %s" % (suffix or "file", e.strerror))
+    facts.append("folder %swritable" % ("" if os.access(os.path.dirname(path), os.W_OK) else "not "))
+    return "; ".join(facts)
+
 def run_state(thread_id, now_ms):
     """finished | aborted | running | stuck, from the run's rollout file. Missing database, thread or file is an error."""
     path = p(".codex/state_5.sqlite")
@@ -225,7 +237,7 @@ def run_state(thread_id, now_ms):
         row = db.execute("SELECT rollout_path FROM threads WHERE id = ?", (thread_id,)).fetchone()
         db.close()
     except sqlite3.Error as e:
-        raise SystemExit("ERROR: %s: %s" % (tilde(path), e))
+        raise SystemExit("ERROR: %s: %s (%s)" % (tilde(path), e, open_facts(path)))
     if not row:
         raise SystemExit("ERROR: %s: no thread %s for an automation run" % (tilde(path), thread_id))
     try:
