@@ -41,8 +41,7 @@
 # making, default 300 chars), GROK_TTS_GAP (silence inserted at each join in
 # seconds, default 0.35; 0 for none).
 #
-# Auth: needs XAI_API_KEY in env (loaded from Keychain via launchd) or the
-# Keychain item service "com.rio.api.xai" account "XAI_API_KEY".
+# Auth: the key is read with `keyfor XAI_API_KEY` (Keychain); a missing key stops the run.
 
 set -euo pipefail
 
@@ -125,7 +124,8 @@ bit_rate="${format##*:}"
 
 # Default output: temp mp3.
 if [ -z "$outfile" ]; then
-  outfile="$(mktemp "${TMPDIR:-/tmp}/grok-tts.XXXXXX")".mp3
+  # Own temp folder: `mktemp name.XXXXXX` plus ".mp3" left an empty stray file beside every mp3.
+  outfile="$(mktemp -d "${TMPDIR:-/tmp}/grok-tts.XXXXXX")/grok-tts.mp3"
 fi
 
 workdir="$(mktemp -d "${TMPDIR:-/tmp}/grok-tts-work.XXXXXX")"
