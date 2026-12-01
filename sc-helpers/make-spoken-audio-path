@@ -2,7 +2,8 @@
 set -eu
 
 sc="$HOME/scripts/sc"
-audio_dir="$HOME/.cache/shortcuts"
+# Where the "Make Spoken Audio Track" Shortcut moves its file (its agent-audio folder).
+audio_dir="$HOME/Library/Mobile Documents/iCloud~is~workflow~my~workflows/Documents/agent-audio"
 
 name="$(cat | "$sc" make-spoken-audio-track)" || {
   echo "make-spoken-audio-path: shortcut failed" >&2
