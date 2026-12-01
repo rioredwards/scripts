@@ -179,6 +179,10 @@ check((r := run()).returncode != 0 and "automation_runs" in r.stderr and open(OU
 make_db(RUNS + [("a-ok", "WEIRD_NEW_STATE", 1)], [("a-hb", 0.5)])
 check((r := run()).returncode != 0 and "WEIRD_NEW_STATE" in r.stderr and open(OUT).read() == first, "unknown run status fails loudly")
 make_db(RUNS, [("a-hb", 0.5)])
+for path in (STATE_DB, CODEX_DB):  # as Codex leaves them when closed: write-ahead-log mode, no -wal or -shm file
+    c = sqlite3.connect(path); c.execute("PRAGMA journal_mode=WAL"); c.commit(); c.close()
+check(not os.path.exists(STATE_DB + "-wal") and (r := run()).returncode == 0, "closed write-ahead-log databases still read: " + r.stderr)
+make_db(RUNS, [("a-hb", 0.5)])
 hold = STATE_DB + ".held"
 os.rename(STATE_DB, hold)
 check((r := run()).returncode != 0 and "state_5.sqlite" in r.stderr and open(OUT).read() == first, "missing state database fails loudly")

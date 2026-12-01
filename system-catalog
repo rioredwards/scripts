@@ -227,14 +227,20 @@ def open_facts(path):
     facts.append("folder %swritable" % ("" if os.access(os.path.dirname(path), os.W_OK) else "not "))
     return "; ".join(facts)
 
+def open_ro(path):
+    """Read-only connection. A write-ahead-log database whose owner has closed it has no -wal or -shm file, and Apple's
+    SQLite cannot create them read-only ("unable to open database file", every 03:40 run while Codex sat closed).
+    With no -wal file every change is in the main file, so it is read as a fixed file instead."""
+    return sqlite3.connect("file:%s?mode=ro%s" % (path, "" if os.path.exists(path + "-wal") else "&immutable=1"), uri=True)
+
 def run_state(thread_id, now_ms):
     """finished | aborted | running | stuck, from the run's rollout file. Missing database, thread or file is an error."""
     path = p(".codex/state_5.sqlite")
     if not os.path.isfile(path):
         raise SystemExit("ERROR: Codex state database missing: " + tilde(path))
     try:
-        db = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
-        row = db.execute("SELECT rollout_path FROM threads WHERE id = ?", (thread_id,)).fetchone()
+        db = open_ro(path)
+        row =db.execute("SELECT rollout_path FROM threads WHERE id = ?", (thread_id,)).fetchone()
         db.close()
     except sqlite3.Error as e:
         raise SystemExit("ERROR: %s: %s (%s)" % (tilde(path), e, open_facts(path)))
@@ -258,7 +264,7 @@ def codex_runs():
     if not os.path.isfile(path):
         raise SystemExit("ERROR: Codex database missing: " + tilde(path))
     try:
-        db = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        db = open_ro(path)
         runs = {}
         for aid, status, at, tid in db.execute("SELECT automation_id, status, created_at, thread_id FROM automation_runs ORDER BY created_at"):
             runs[aid] = (at, status, tid)  # ascending, so the last row is the latest
