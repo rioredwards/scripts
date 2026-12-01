@@ -204,9 +204,7 @@ class RulesTests(unittest.TestCase):
             f"gh api repos/owner/repo/pulls -f body='{body}'",
             f"gh api --method PATCH repos/owner/repo/pulls/1 -f body='{body}'",
             f"gh api 'repos/owner/repo/pulls/1' -X PATCH -f body='{body}'",
-            "gh pr create --body-file /tmp/summary.md",
-            "gh pr edit 1 -F /tmp/summary.md",
-        ]
+        ]  # a summary passed as a file is counted by hooks/pr-body-file-cap.sh (tests/test_shared_hooks.py)
         for agent, tool, key in (("claude", "Bash", "command"),
                                  ("codex", "exec_command", "cmd"),
                                  ("codex", "shell", "command")):

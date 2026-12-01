@@ -86,6 +86,28 @@ class SharedHooks(unittest.TestCase):
                               input=json.dumps(payload), text=True, capture_output=True,
                               env={**os.environ, **env}, timeout=15)
 
+    def test_pr_summary_file_is_counted(self):
+        with tempfile.TemporaryDirectory() as td:
+            short, long = Path(td) / 'short.md', Path(td) / 'long.md'
+            short.write_text('Fix the import. Local checks pass.\n')
+            long.write_text('summary detail ' * 120)
+            for key in ('command', 'cmd'):
+                def decision(command, cwd='/'):
+                    r = self.run_hook('pr-body-file-cap.sh', {'cwd': cwd, 'tool_input': {key: command}})
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    return r.stdout
+                for ok in (f'gh pr create --body-file {short}', f'gh pr edit 1 -F "{short}"',
+                           f'gh pr create --body-file={short}', f'RIO_LONG_OK=1 gh pr create --body-file {long}',
+                           f'gh issue edit 1 --body-file {long}', f'gh pr comment 1 --body-file {long}'):
+                    self.assertEqual(decision(ok), '', ok)
+                self.assertEqual(decision('gh pr edit 1 -F short.md', cwd=td), '')
+                for bad, why in ((f'gh pr create --body-file {long}', '240 words'), (f'gh pr edit 1 -F {long}', '240 words'),
+                                 ('gh pr edit 1 -F long.md', 'could not be read'), ('gh pr create -F -', 'could not be read'),
+                                 (f'gh pr create --body-file {td}/missing.md', 'could not be read')):
+                    out = json.loads(decision(bad))['hookSpecificOutput']
+                    self.assertEqual(out['permissionDecision'], 'deny', bad)
+                    self.assertIn(why, out['permissionDecisionReason'], bad)
+
     def test_phase_read_and_reminder(self):
         sid = f'shared-hook-test-{os.getpid()}'
         marker = Path('/tmp') / f'claude-loop-phase-{sid}'
