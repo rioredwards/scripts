@@ -9,6 +9,10 @@
 # the session never loaded; the failing tool result is the one moment every
 # agent (subagents too) is guaranteed to see.
 #
+# A dead sign-in gets the same nudge with its own wording: 2026-12-01 gog's
+# login had expired (invalid_grant), the permission patterns stayed silent, and
+# a PM session told Rio it could not edit a doc in his own Drive.
+#
 #   gws                 work account, rio@straightawaycocktails.com
 #   gog                 personal Gmail account
 #   native connectors   Google Sheets/Drive/Gmail MCP tools, account varies
@@ -22,8 +26,15 @@ INPUT="$(cat)"
 TOOL="$(printf '%s' "$INPUT" | jq -r '.tool_name // empty' 2>/dev/null)"
 RESP="$(printf '%s' "$INPUT" | jq -r '.tool_response // empty | if type == "string" then . else tojson end' 2>/dev/null)"
 
-# Permission or not-found wording from gws, gog, the Google APIs and connectors.
-printf '%s' "$RESP" | grep -Eiq 'code[\\"]*: ?40[34]|PERMISSION_DENIED|caller does not have permission|insufficient ?permission|permission denied|notFound|Requested entity was not found|File not found|403 Forbidden|404 Not Found' || exit 0
+# Dead or missing sign-in first, then permission or not-found wording, from gws,
+# gog, the Google APIs and connectors.
+if printf '%s' "$RESP" | grep -Eiq 'invalid_grant|token (has been |is )?expired or revoked|UNAUTHENTICATED|invalid authentication credentials|missing --account'; then
+  KIND=login
+elif printf '%s' "$RESP" | grep -Eiq 'code[\\"]*: ?40[34]|PERMISSION_DENIED|caller does not have permission|insufficient ?permission|permission denied|notFound|Requested entity was not found|File not found|403 Forbidden|404 Not Found'; then
+  KIND=access
+else
+  exit 0
+fi
 
 case "$TOOL" in
   Bash|exec_command|shell|local_shell)
@@ -44,5 +55,9 @@ case "$TOOL" in
   *) exit 0 ;;
 esac
 
-MSG="Google access failed on $USED. Rio has two Google accounts (work: gws; personal: gog; native connectors may be on either). Before calling this file blocked, unshared or missing, or using a substitute source, retry the same read with $TRY. Only if every route fails, report which accounts you tried and ask Rio for access."
+if [ "$KIND" = login ]; then
+  MSG="Google sign-in is dead or missing on $USED. That is a login problem, not a blocked file: do not call the file blocked, switch sources, or hand the task to Rio. Rio has two Google accounts (work: gws; personal: gog; native connectors may be on either). Do the same work with $TRY. If the file lives only in the account whose login died, share it to Rio's other account with the Drive connector (share_file), then read or edit it there. Finish the task, then tell Rio in one line which login needs his sign-in (gog: \`gog auth add <personal address>\`, see MACHINE_SETUP.md)."
+else
+  MSG="Google access failed on $USED. Rio has two Google accounts (work: gws; personal: gog; native connectors may be on either). Before calling this file blocked, unshared or missing, or using a substitute source, retry the same read with $TRY. Only if every route fails, report which accounts you tried and ask Rio for access."
+fi
 jq -cn --arg m "$MSG" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}'

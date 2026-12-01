@@ -25,5 +25,16 @@ expect "other command silent" EMPTY "$(run Bash 'curl -s example.com' '403 Forbi
 expect "connector denial" "retry the same read with gws" "$(run mcp__abc__get_spreadsheet '' 'The caller does not have permission')"
 expect "non-Google connector silent" EMPTY "$(run mcp__abc__slack_read_channel '' 'permission denied')"
 
+expired="OAuth token expired or revoked (invalid_grant); run 'gog auth add <email>' to re-authorize."
+got="$(run Bash 'gog --readonly drive ls --max 1' "$expired")"
+expect "gog expired login is a login problem" "not a blocked file" "$got"
+expect "gog expired login suggests gws" "gws (work account)" "$got"
+expect "gog expired login names the share route" "share_file" "$got"
+expect "gog no login stored" "not a blocked file" "$(run Bash 'gog --readonly drive ls' 'missing --account (or set GOG_ACCOUNT, set default via `gog auth manage`, or store exactly one token)')"
+expect "gws dead login suggests gog" "gog (personal account)" "$(run Bash 'gws drive files list' '{"error":"invalid_grant","error_description":"Token has been expired or revoked."}')"
+expect "connector dead login" "not a blocked file" "$(run mcp__abc__read_file_content '' 'UNAUTHENTICATED: Request had invalid authentication credentials')"
+expect "non-Google invalid_grant silent" EMPTY "$(run Bash 'curl -s https://oauth.example.com/token' '{"error":"invalid_grant"}')"
+expect "permission wording unchanged" "Before calling this file blocked" "$(run Bash 'gws drive files get' "$gws403")"
+
 [ "$fail" = 0 ] && echo "google-account-fallback: ok"
 exit "$fail"
