@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Detour catcher (trial, PM issue 21). In one of Rio's tooling repos while a planned focus
+# Detour catcher (PM issue 21; graduated 2026-12-01 on Rio's "Keep it!"). In one of Rio's tooling repos while a planned focus
 # block is running, name the block so the agent can offer a seed for a detour.
 # Prints nothing outside a block window, outside a tooling repo, or with no journal.
 # Test overrides: PM_DETOUR_NOW (HH:MM), PM_DETOUR_JOURNAL (path).
