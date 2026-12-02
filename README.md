@@ -26,7 +26,7 @@ Small personal command wrappers and automation helpers. App-sized tools live in 
 - `summarize-for-note` - summarizes text for the note pipeline via `aitt`.
 - `grok-stt`, `grok-tts` - Grok speech helpers.
 - `agent-audio-prune` - signed Swift binary that caps disposable iCloud audio; source and tests live in `agent-audio-pruner/`. It moves files into `~/.Trash` itself because, since macOS 26.6.2, `trash` on iCloud Drive files fails under launchd (error 513). Full Disk Access is granted to `~/scripts/agent-audio-prune` itself, not the `build` script.
-- `run-todaybar.sh`, `todaybar-watchdog.sh` - local daily-driver status helpers.
+- `run-todaybar.sh` - local daily-driver status helper.
 - `keyfor` - the one way to read an API key: `keyfor NAME` or `keyfor --run NAME -- cmd`. Keys live in an age-encrypted store in `~/.dotfiles`.
 - `agent-budget` - LOC appetite for the work in a repo: `set <loc>`, `status` (exit 1 when over), `clear`. Enforced by `hooks/loc-budget.sh`.
 - `hooks/attention-judge.sh` - Stop hook: OpenAI's Decisions API rates each final reply (needless ask, unclear, noise). `agent-toggle attention-judge watch|bounce|off`; watch (default) only logs to `~/.cache/attention-judge/verdicts.jsonl`.

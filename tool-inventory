@@ -102,7 +102,6 @@ tmux-layout.sh | syntax
 tmux-new-pane.sh | syntax
 tmux-new-session.sh | syntax
 tmux-start.sh | syntax
-todaybar-watchdog.sh | syntax
 
 # --- ~/tools (their test.sh runs automatically)
 car-search | skip: covered by ~/tools/car-search/test.sh
