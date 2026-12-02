@@ -14,7 +14,7 @@
 set -euo pipefail
 
 cache="$HOME/.cache/agent-usage/claude-week.json"
-week=604800 stale_after=21600
+week=604800 stale_after=21600 high_for=120
 now=$(date +%s)
 num='^[0-9]+([.][0-9]+)?$'
 
@@ -24,13 +24,18 @@ if [ "${1:-}" = record ]; then
   fi
   mkdir -p "${cache%/*}"
   # Idle sessions re-record their last-seen, lower figure. Usage only rises within a week,
-  # so for the same reset the highest reading wins.
-  pct=$2
+  # so for the same reset the highest reading wins, but only while some recorder still
+  # reports it (pct_at, within high_for seconds). A high nobody reports any more is a
+  # closed session's leftover: without this it kept itself alive until the weekly reset.
+  pct=$2 pct_at=$now
   if [ -f "$cache" ]; then
-    pct=$(jq -r --argjson p "$2" --argjson r "$3" \
-      'if ((.resets_at - $r) | fabs) < 3600 and .pct > $p then .pct else $p end' "$cache")
+    read -r pct pct_at <<EOF
+$(jq -r --argjson p "$2" --argjson r "$3" --argjson now "$now" --argjson keep "$high_for" \
+      'if ((.resets_at - $r) | fabs) < 3600 and .pct > $p and $now - (.pct_at // 0) < $keep
+       then "\(.pct) \(.pct_at)" else "\($p) \($now)" end' "$cache")
+EOF
   fi
-  printf '{"pct":%s,"resets_at":%s,"at":%s}\n' "$pct" "$3" "$now" > "$cache.$$"
+  printf '{"pct":%s,"resets_at":%s,"at":%s,"pct_at":%s}\n' "$pct" "$3" "$now" "$pct_at" > "$cache.$$"
   mv "$cache.$$" "$cache"
   exit 0
 fi

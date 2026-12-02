@@ -28,6 +28,15 @@ want "fraction pct" "$(pace 12.6 $((day * 7 / 2)))" "week 12% used"
 r=$(($(date +%s) + day * 3))
 "$p" record 46 $r; "$p" record 13 $r
 want "highest wins" "$("$p")" "week 46% used"
+# a high no recorder reports any more (a closed session's leftover) gives way, even
+# though lower readings keep the cache fresh
+now=$(date +%s)
+printf '{"pct":98,"resets_at":%s,"at":%s,"pct_at":%s}' $r $now $((now - 300)) > "$cache"
+"$p" record 70 $r
+want "unreported high gives way" "$("$p")" "week 70% used"
+printf '{"pct":98,"resets_at":%s,"at":%s}' $r $now > "$cache"
+"$p" record 70 $r
+want "old cache without pct_at gives way" "$("$p")" "week 70% used"
 "$p" record 5 $((r + day * 7))
 want "new week resets" "$("$p")" "week 5% used"
 
