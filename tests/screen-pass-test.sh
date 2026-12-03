@@ -58,7 +58,7 @@ cmd="$(run PreToolUse A 'tour run' | jq -r .hookSpecificOutput.updatedInput.comm
 sh -c "${cmd%tour run}true"
 grep -q 'start 300' "$home/calls" || fail "no overlay on yes"
 [ "$(($(wc -l <"$home/.local/state/agent-hooks/screen-pass.log")))" = 1 ] || fail "want one log line per pass"
-# Same session runs on without asking, overlay held; Post does not drop it.
+# Same session runs on without asking. Post and Stop leave the cue timer alone.
 asks A 'tour probe' && fail "asked during a live pass"
 run PostToolUse A 'tour probe' >/dev/null; run Stop A '' >/dev/null
 grep -q '^stop' "$home/calls" && fail "overlay dropped during a live pass"

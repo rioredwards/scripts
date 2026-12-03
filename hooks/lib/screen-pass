@@ -1,7 +1,7 @@
 #!/bin/sh
 # screen-pass: a Claude session's 5-minute pass to drive Rio's screen on the MacBook.
 #
-#   screen-pass grant <session>   Rio said yes: write the pass, overlay on, log one line
+#   screen-pass grant <session>   Rio said yes: write the pass, show the cue briefly, log one line
 #   screen-pass live <session>    exit 0 and print seconds left if the pass is live
 #   screen-pass any               exit 0 if any session holds a live pass
 #   screen-pass end [<session>]   end one pass (or all, the hotkey) and hide the overlay
@@ -45,7 +45,7 @@ case "${1:-}" in
   end)
     if [ -n "${2:-}" ]; then
       rm -f "$dir/$2"
-      "$0" any && exit 0 # another session's pass still owns the overlay
+      "$0" any && exit 0 # leave the cue timer alone while another pass is live
     else
       rm -f "$dir"/*
     fi

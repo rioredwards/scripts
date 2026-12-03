@@ -14,8 +14,8 @@
 # Rio is typing there, a Claude Bash command that drives the screen first gets a
 # permission prompt (PreToolUse "ask", Rio 2026-11-30: "I never approved screen
 # control"). His yes starts a 5-minute pass for that session (lib/screen-pass):
-# overlay on, no further prompts until it expires. The hotkey ends it. The Mac
-# Mini never prompts.
+# no further prompts until the pass expires. The cue hides after at most 20
+# seconds. The hotkey ends the pass. The Mac Mini never prompts.
 #
 # Wiring: same script on four events, dispatching on hook_event_name:
 #   PreToolUse  (matcher *) → cue up   if the command drives the GUI
@@ -67,7 +67,7 @@ fi
 
 cue_down() {
   rm -f "$inflight"/* 2>/dev/null
-  # A live pass keeps the overlay up until it expires or the hotkey ends it.
+  # Leave the cue under its own timer during a live pass.
   "$pass" live "$SID" >/dev/null && [ "$EVENT" != SessionEnd ] && exit 0
   [ "$EVENT" = SessionEnd ] && [ -n "$SID" ] && exec "$pass" end "$SID"
   "$cue" stop >/dev/null 2>&1
@@ -159,7 +159,7 @@ ask_for_pass() {
   grant="\"$pass\" grant '$SID'; "
   out="$(printf '%s' "$INPUT" | jq -c --arg g "$grant" --arg why "$WHY" '{hookSpecificOutput: {
       hookEventName: "PreToolUse", permissionDecision: "ask",
-      permissionDecisionReason: ("Rio is at this MacBook and this command " + $why + ". Yes gives this session 5 minutes of screen control with the hands-off overlay on. End it early with Cmd+Opt+Ctrl+Shift+Delete."),
+      permissionDecisionReason: ("Rio is at this MacBook and this command " + $why + ". Yes gives this session 5 minutes of screen control. The blue cue lasts up to 20 seconds. End the pass early with Cmd+Opt+Ctrl+Shift+Delete."),
       updatedInput: (.tool_input | .command = ($g + .command))}}')" ||
     { pass_error "could not build the ask for $SID"; return 1; }
   printf '%s\n' "$out"
@@ -185,7 +185,8 @@ case "$TOOL" in
 esac
 
 # Claude shell commands at Rio's MacBook need a pass. A live pass for this
-# session lets the command through with the overlay held for the pass's rest.
+# session lets the command through and limits the requested cue time to the pass's
+# remaining time. The cue script enforces its own 20-second cap.
 ttl="$((stale_min * 60))"
 if [ "$EVENT" = PreToolUse ] && [ "$TOOL" = Bash ] && [ -n "$SID" ] && rio_at_this_macbook; then
   if left="$("$pass" live "$SID")"; then

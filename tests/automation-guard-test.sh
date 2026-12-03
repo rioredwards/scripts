@@ -122,20 +122,30 @@ with tempfile.TemporaryDirectory() as directory:
         apple = (home / 'apple').read_text()
         return apple.split('execute lua code "', 1)[1][:-1]
 
-    start = lua_for('start', '2')
+    start = lua_for('start')
+    oversized = lua_for('start', '9999999999999999999999999999999999999')
+    short = lua_for('start', '002')
     stop = lua_for('stop')
     lua = '''
-local visible = false
-function G_automationCueShow() visible = true end
+local visible, shows = false, 0
+function G_automationCueShow()
+  visible = true
+  shows = shows + 1
+end
 function G_automationCueHide() visible = false end
 hs = {timer = {doAfter = function(seconds, callback)
-  assert(seconds == 2)
-  return {callback = callback, stop = function(self) self.stopped = true end}
+  return {seconds = seconds, callback = callback, stop = function(self) self.stopped = true end}
 end}}
 '''
-    lua += start + '\nassert(visible)\nlocal first = G_automationCueExpiry\n'
-    lua += start + '\nassert(first.stopped)\nG_automationCueExpiry.callback()\nassert(not visible)\n'
-    lua += start + '\nlocal last = G_automationCueExpiry\n' + stop
+    lua += start + '\nassert(visible and shows == 1)\nlocal first = G_automationCueExpiry\n'
+    lua += 'assert(first.seconds == 20, "default timeout must be 20 seconds")\n'
+    lua += oversized + '\nassert(shows == 1 and G_automationCueExpiry == first and not first.stopped)\n'
+    # No PostToolUse, Stop or SessionEnd event is needed to hide the cue.
+    lua += 'first.callback()\nassert(not visible and G_automationCueExpiry == nil)\n'
+    lua += oversized + '\nassert(visible and G_automationCueExpiry.seconds == 20)\n'
+    lua += 'G_automationCueExpiry.callback()\n'
+    lua += short + '\nlocal last = G_automationCueExpiry\nassert(visible and last.seconds == 2)\n'
+    lua += start + '\nassert(G_automationCueExpiry == last and not last.stopped)\n' + stop
     lua += '\nassert(last.stopped and G_automationCueExpiry == nil and not visible)\n'
     subprocess.run(['luajit', '-e', lua], check=True)
 print('automation guard regressions passed')
