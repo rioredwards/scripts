@@ -1,8 +1,8 @@
 #!/bin/sh
 # decisions-lib.sh: the shared client for OpenAI's Decisions API (/v1/decisions).
-# It sends yes/no questions (`predicate`) only, each answered as a probability
-# with no reason. The API itself also has `choice` (pick one option) and
-# `score`; screenshot-enrich sends `choice` on its own until this client does.
+# decisions_ask is the predicate convenience wrapper. For choices and scores,
+# pass the complete JSON request on stdin to decisions_request [MAX_SECS].
+# It returns the original response on stdout or an error on stderr (exit 1).
 # Agents: load the utils:decisions-api skill before judging what the API can do.
 # Typical latency well under 1s. Shared by every hook that judges with
 # it (attention-judge), so the key, endpoint, timeout and error
@@ -31,23 +31,28 @@ DECISIONS_URL="${DECISIONS_URL:-https://api.openai.com/v1/decisions}"
 
 _decisions_ms() { perl -MTime::HiRes=time -e 'printf "%d", time*1000'; }
 
-decisions_ask() {
-  _d_start="$(_decisions_ms)"
-  _d_err() { jq -nc --arg e "$1" --argjson ms "$(( $(_decisions_ms) - _d_start ))" '{ms:$ms, error:$e}'; }
-  _d_over="$(call_budget_take decisions)" || { _d_err "$_d_over"; return; }
-  _d_key="$(keyfor OPENAI_API_KEY 2>/dev/null)" || { _d_err "keyfor OPENAI_API_KEY failed"; return; }
-  _d_body="$(jq -n --arg m "$DECISIONS_MODEL" --arg i "$1" --argjson q "$2" \
-    '{model:$m, input:$i, questions:($q | map({type:"predicate"} + .))}')"
-  _d_resp="$(printf '%s' "$_d_body" | curl -sS --max-time "${3:-4}" -w '\n%{http_code}' "$DECISIONS_URL" \
+decisions_request() {
+  _d_over="$(call_budget_take decisions)" || { printf '%s\n' "$_d_over" >&2; return 1; }
+  _d_key="$(keyfor OPENAI_API_KEY 2>/dev/null)" || { echo "keyfor OPENAI_API_KEY failed" >&2; return 1; }
+  _d_resp="$(curl -sS --max-time "${1:-4}" -w '\n%{http_code}' "$DECISIONS_URL" \
     -H "Authorization: Bearer $_d_key" -H 'Content-Type: application/json' -d @- 2>&1)" || {
-    _d_err "$(printf '%s' "$_d_resp" | head -n 1 | cut -c1-120)"; return; }
-  _d_ms=$(( $(_decisions_ms) - _d_start ))
+    printf '%s\n' "$_d_resp" | head -n 1 | cut -c1-120 >&2; return 1; }
   _d_code="$(printf '%s' "$_d_resp" | tail -n 1)"
   _d_json="$(printf '%s' "$_d_resp" | sed '$d')"
   if [ "$_d_code" != 200 ]; then
-    _d_err "HTTP $_d_code $(printf '%s' "$_d_json" | jq -r '.error.message // empty' 2>/dev/null | cut -c1-120)"
-    return
+    printf 'HTTP %s %s\n' "$_d_code" "$(printf '%s' "$_d_json" | jq -r '.error.message // empty' 2>/dev/null | cut -c1-120)" >&2
+    return 1
   fi
+  printf '%s\n' "$_d_json"
+}
+
+decisions_ask() {
+  _d_start="$(_decisions_ms)"
+  _d_err() { jq -nc --arg e "$1" --argjson ms "$(( $(_decisions_ms) - _d_start ))" '{ms:$ms, error:$e}'; }
+  _d_body="$(jq -n --arg m "$DECISIONS_MODEL" --arg i "$1" --argjson q "$2" \
+    '{model:$m, input:$i, questions:($q | map({type:"predicate"} + .))}')"
+  _d_json="$(printf '%s' "$_d_body" | decisions_request "${3:-4}" 2>&1)" || { _d_err "$_d_json"; return; }
+  _d_ms=$(( $(_decisions_ms) - _d_start ))
   printf '%s' "$_d_json" | jq -c --argjson ms "$_d_ms" --argjson q "$2" '
     (.answers // []) as $a
     | if ($a | length) != ($q | length) then {ms:$ms, error:"expected \($q | length) answers, got \($a | length)"}
