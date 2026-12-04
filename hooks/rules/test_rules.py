@@ -1011,7 +1011,7 @@ class RulesTests(unittest.TestCase):
                 self.assertNotIn("Raw tabs", out.stdout)
 
     def test_sheet_notes_get_reader_reminder(self):
-        """Writing a cell note reminds the agent notes are for readers, not audit trails (Nov 2026)."""
+        """Cell note writes get the freshness reminder. Reads stay quiet."""
         cells = {"updateCells": {"rows": [{"values": [{"note": "QuickBooks CSV rows 10, 12"}]}], "fields": "note"}}
         reminded = [
             ("mcp__15d3f519-e889-4356-8b0c-87d349a3deb2__update_spreadsheet", {"spreadsheetId": "X", "requests": [cells]}),
@@ -1031,12 +1031,13 @@ class RulesTests(unittest.TestCase):
         for tool, inp in reminded:
             with self.subTest(reminded=tool):
                 out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp})
-                self.assertIn("not your audit log", out.stdout)
+                self.assertIn("Keep it short and true after the cells change", out.stdout)
+                self.assertIn("pending or confirmed status in sheet cells", out.stdout)
                 self.assertNotIn('"deny"', out.stdout)
         for tool, inp in quiet:
             with self.subTest(quiet=inp):
                 out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp})
-                self.assertNotIn("not your audit log", out.stdout)
+                self.assertNotIn("Keep it short and true after the cells change", out.stdout)
 
     def test_system_edits_route_to_system_skill(self):
         """Edit/Write into Rio's system files get the utils:grumbo nudge; other paths do not."""

@@ -430,7 +430,7 @@
         "content": "(?s)(?=.*[\"',(]note\\\\?[\"',)])(?=.*(?i:updatecells|batch_?update|update_spreadsheet))|\\.setNotes?\\(|(?:update|insert)_notes?\\("
       },
       "do": "remind",
-      "text": "You're writing a spreadsheet cell note. A note is for the person reading that cell, not your audit log. Write one or two plain sentences on what they need to know or do, e.g. \"Uses last year's $11.46 rate; 2026 price not set yet.\" Leave out row numbers, invoice lists, cell references, raw URLs, and method: report that trace to Rio, or link one labeled source. If the reader needs nothing, skip the note; a bad note is worse than none. More: ui:sheets ref/copy.md."
+      "text": "You're writing a spreadsheet cell note. Keep it short and true after the cells change. Put changing rates, counts, totals, and pending or confirmed status in sheet cells that show the current state. Use the note for durable guidance or a labeled source. Keep the audit trail in your report. Skip the note if it adds nothing. See ui:sheets ref/copy.md."
     },
     {
       "id": "tooling-must-still-run",
