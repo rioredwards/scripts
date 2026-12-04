@@ -6,6 +6,8 @@ Stdlib only, Apple's /usr/bin/python3 (same reason as tool-check).
                             No hits: prints one line, exits 0, writes nothing.
                             Hits: writes ~/dev/project-manager/inbox/YYYY-MM-DD-sa-error-watch.md
                             (a status line plus one ask, which is how Rio is pinged), exits 0.
+                            Messages and paths are redacted first (tokens, passwords, query strings);
+                            a search that hits its entry limit adds a line saying the count is a floor.
                             Query failure (CLI error, timeout, unreadable output): message on stderr,
                             exit 1, state NOT advanced, so the next run covers the gap.
   sa-error-watch --from-file F   read vercel JSON lines from F instead of calling vercel (tests; writes
@@ -22,6 +24,7 @@ import collections
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -35,6 +38,28 @@ DEFAULT_WINDOW = 24 * 3600
 MAX_WINDOW = 13 * 24 * 3600
 CLI_TIMEOUT = 300
 SHOWN = 5  # distinct errors listed in the report
+LIMIT = 5000  # most entries one query returns; reaching it means the window was cut short
+
+# Secrets never reach the inbox (it is committed and pushed): each match becomes [redacted].
+SECRETS = [
+    (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 [redacted]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(\.[A-Za-z0-9_-]*)?"), "[redacted]"),
+    (re.compile(r"(://[^\s/:@]+):[^\s/@]+@"), r"\1:[redacted]@"),
+    (re.compile(r"(?i)\b([\w.-]*(token|secret|password|passwd|api[_-]?key|session|cookie|authorization|signature)[\w.-]*)(\"?\s*[=:]\s*\"?)(?!\[redacted\]|bearer\b|basic\b)[^\s\"&,;]{4,}"), r"\1\3[redacted]"),
+    (re.compile(r"\b(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[A-Za-z])[A-Za-z0-9_+/=-]{32,}"), "[redacted]"),
+]
+
+
+def redact(text):
+    t = str(text)
+    for rx, sub in SECRETS:
+        t = rx.sub(sub, t)
+    return t
+
+
+def redact_path(path):
+    """A path keeps no query string or fragment: that is where tokens ride."""
+    return redact(str(path).split("?", 1)[0].split("#", 1)[0])
 
 
 def _path(var, default):
@@ -86,7 +111,7 @@ def fetch(since, until):
     """Run `vercel logs` and return its stdout lines. Any failure is fatal."""
     cmd = [VERCEL, "logs", "--project", PROJECT, "--scope", SCOPE, "--environment", "production",
            "--since", iso(since), "--until", iso(until), "--query", TAG, "--json", "--no-branch",
-           "--limit", "5000", "--non-interactive"]
+           "--limit", str(LIMIT), "--non-interactive"]
     try:
         p = subprocess.run(cmd, cwd=HOME, env=ENV, stdin=subprocess.DEVNULL, capture_output=True,
                            text=True, timeout=CLI_TIMEOUT)
@@ -139,8 +164,8 @@ def errors_in(entries):
                     obj = {"source": "unparsed", "message": line}
                 found.append({
                     "source": str(obj.get("source") or "?"),
-                    "message": str(obj.get("message") or "(no message)"),
-                    "path": str(obj.get("path") or e.get("requestPath") or "?"),
+                    "message": redact(obj.get("message") or "(no message)"),
+                    "path": redact_path(obj.get("path") or e.get("requestPath") or "?"),
                     "digest": str(obj.get("digest") or ""),
                     "ts": e.get("timestamp"),
                 })
@@ -153,7 +178,7 @@ def clean(text, n=160):
     return t if len(t) <= n else t[: n - 3] + "..."
 
 
-def report(errs, since, until):
+def report(errs, since, until, truncated=False):
     groups = collections.Counter((e["message"], e["path"]) for e in errs)
     sources = collections.Counter(e["source"] for e in errs)
     digests = list(dict.fromkeys(e["digest"] for e in errs if e["digest"]))
@@ -164,6 +189,9 @@ def report(errs, since, until):
         lines.append("- status: %dx %s at %s" % (c, clean(msg), clean(path, 80)))
     if len(groups) > SHOWN:
         lines.append("- status: and %d more distinct errors" % (len(groups) - SHOWN))
+    if truncated:
+        lines.append("- status: SA error watch hit its %d-entry search limit, so this count is a floor: "
+                     "errors in this window beyond the limit are not counted" % LIMIT)
     top = clean(groups.most_common(1)[0][0][0], 90)
     dig = (" Digests: " + ", ".join(clean(d, 40) for d in digests[:5]) + ".") if digests else ""
     lines.append(
@@ -209,10 +237,14 @@ def main():
             lines = f.read().splitlines()
     else:
         lines = fetch(since, until)
-    errs = errors_in(parse_entries(lines))
+    entries = parse_entries(lines)
+    truncated = len(entries) >= LIMIT
+    errs = errors_in(entries)
+    if truncated and not errs:
+        die("search returned %d entries (the limit) and none parsed as %s; state not advanced" % (len(entries), TAG))
     if errs:
         day = datetime.datetime.fromtimestamp(until).strftime("%Y-%m-%d")
-        print("sa-error-watch: %d error%s; inbox: %s" % (len(errs), "" if len(errs) == 1 else "s", write_inbox(day, report(errs, since, until)).replace(HOME, "~", 1)))
+        print("sa-error-watch: %d error%s; inbox: %s" % (len(errs), "" if len(errs) == 1 else "s", write_inbox(day, report(errs, since, until, truncated)).replace(HOME, "~", 1)))
     else:
         print("sa-error-watch: 0 errors in %s to %s" % (iso(since), iso(until)))
     if not args.from_file:

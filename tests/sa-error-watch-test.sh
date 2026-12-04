@@ -45,6 +45,28 @@ grep -q 'd111' "$f" && ok "digest listed" || bad "digest missing"
 "$WATCH" --from-file "$tmp/sample.jsonl" >/dev/null 2>&1
 check "same-day rerun appends, keeps earlier report" "$(grep -c '^- ask: ' "$f")" "2"
 
+# --- secrets never reach the inbox; a search at its limit says so
+rm -rf "$SA_ERROR_WATCH_INBOX_DIR"
+python3 - > "$tmp/secret.jsonl" <<'PY'
+import json
+jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJGQUtFIn0.c2lnbmF0dXJlRkFLRQ"
+msg = ("fetch failed: Authorization: Bearer FAKEbearer0123456789abcdef session_token=FAKEsess9876 jwt " + jwt
+       + " at postgres://app:FAKEpw123@db.example.com/x")
+line = json.dumps({"tag": "sa-app-error", "source": "server", "message": msg, "digest": "d333",
+                   "path": "/api/auth/callback?token=FAKEquery4242&next=/qc"})
+for i in range(5000):
+    print(json.dumps({"id": "s%d" % i, "timestamp": 1792110000000 + i, "level": "error", "message": line,
+                      "requestPath": "/api/auth/callback?token=FAKEquery4242", "logs": []}))
+PY
+out="$("$WATCH" --from-file "$tmp/secret.jsonl" 2>&1)"; rc=$?
+check "secret fixture exits 0" "$rc" "0"
+check "no fake secret in the inbox" "$(grep -c -E 'FAKE|eyJ' "$f")" "0"
+grep -q 'at /api/auth/callback$' "$f" && ok "path keeps no query string" || bad "query string kept: $(grep '^- status: 5000x' "$f")"
+grep -q 'fetch failed' "$f" && grep -q 'db.example.com' "$f" && ok "the rest of the message survives" || bad "message lost"
+check "limit reached is said once" "$(grep -c 'search limit' "$f")" "1"
+"$WATCH" --from-file "$tmp/sample.jsonl" >/dev/null 2>&1
+check "a short search says nothing about the limit" "$(grep -c 'search limit' "$f")" "1"
+
 # --- zero-hit path: no ping
 rm -rf "$SA_ERROR_WATCH_INBOX_DIR"
 print -r -- '{"id":"n1","timestamp":1,"level":"info","message":"","logs":[]}' > "$tmp/none.jsonl"
