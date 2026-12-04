@@ -75,7 +75,7 @@ git-quicklog.sh | sh -c 'cd "$HOME/scripts" && git-quicklog.sh | grep -qF "| $(g
 git-sync | syntax
 icloud-wait-uploaded | syntax
 install-git-hooks.sh | syntax
-land | syntax
+land | sh -c 'cd /tmp && land 2>&1 | grep -q "not in a git checkout"'
 macbook-deals | syntax
 maintenance-doctor.sh | syntax
 narration-context | syntax
@@ -111,7 +111,7 @@ web-research | skip: covered by ~/tools/web-research/test.sh
 # --- CLIs named in the global instructions (not in ~/scripts)
 agent-sessions | "$HOME/dev/agent-sessions/bin/agent-sessions" --help
 session-handoff | "$HOME/.dotfiles/.agents/bin/session-handoff" --help
-apple | "$HOME/dev/shortcuts-workshop/bin/apple" version
+apple | "$HOME/dev/shortcuts-workshop/bin/apple" list --plain | grep -q ping
 pm2 | pm2 --version
 codex | [20s] codex --version
 claude | [20s] claude --version
