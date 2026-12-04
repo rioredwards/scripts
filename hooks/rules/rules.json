@@ -407,7 +407,7 @@
       "id": "vercel-mcp-read-only",
       "on": "tool",
       "match": {
-        "tool": "(?i)^mcp__(?:vercel|plugin_vercel_[a-z0-9_-]+?)__.*(?:(?:get|list|read|export|pull|decrypt|reveal).*?(?:env|secret|connection|password)|(?:env|secret).*?(?:export|pull|decrypt|reveal))"
+        "tool": "(?i)^mcp__(?:vercel|plugin_vercel_[a-z0-9_-]+?|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})__.*(?:(?:get|list|read|filter|export|pull|decrypt|reveal).*?(?:env|secret|connection|password)|(?:env|secret).*?(?:export|pull|decrypt|reveal))"
       },
       "do": "deny",
       "text": "BLOCKED: Vercel MCP environment export, decryption and credential retrieval are not allowed. Use deployment/project metadata tools; ordinary Vercel operations remain available under existing production, spend and destructive-action approval rules."

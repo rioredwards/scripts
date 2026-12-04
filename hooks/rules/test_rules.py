@@ -855,6 +855,8 @@ class RulesTests(unittest.TestCase):
             "ls node_modules/vercel/", "grep vc: notes.md", "echo vercel-cli-read-only",
         )] + [
             ("mcp__vercel__list_deployments", {}),
+            ("mcp__cc2864ed-59dd-4ac4-a1e2-247e40f6ed6a__list_deployments", {}),
+            ("mcp__cc2864ed-59dd-4ac4-a1e2-247e40f6ed6a__get_runtime_logs", {}),
             ("mcp__vercel__get_deployment_build_logs", {}),
             ("mcp__vercel__search_vercel_documentation", {}),
             ("mcp__vercel__web_fetch_vercel_url", {}),
@@ -870,6 +872,11 @@ class RulesTests(unittest.TestCase):
         )] + [(mcp, name, {}) for name in (
             "mcp__vercel__get_environment_variables", "mcp__vercel__decrypt_environment_variable",
             "mcp__plugin_vercel_tools__export_secrets",
+            "mcp__vercel__filter_project_envs",
+            # the desktop connector is named by a UUID, not "vercel"
+            "mcp__cc2864ed-59dd-4ac4-a1e2-247e40f6ed6a__get_project_env",
+            "mcp__cc2864ed-59dd-4ac4-a1e2-247e40f6ed6a__get_shared_env_var",
+            "mcp__cc2864ed-59dd-4ac4-a1e2-247e40f6ed6a__filter_project_envs",
         )]
         allowed += [("Bash", "vercel login"), ("Bash", "vercel env add FLAG preview")]
         self.assert_prod_guard(blocked, allowed)
