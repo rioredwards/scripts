@@ -71,7 +71,7 @@ dirs-to-launchd-env.sh | syntax
 dotfiles-autosync | syntax
 drift-check.sh | syntax
 git-commit-selector.sh | syntax
-git-quicklog.sh | syntax
+git-quicklog.sh | sh -c 'cd "$HOME/scripts" && git-quicklog.sh | grep -qF "| $(git log -1 --format=%an)"'
 git-sync | syntax
 icloud-wait-uploaded | syntax
 install-git-hooks.sh | syntax
