@@ -121,7 +121,7 @@ while IFS= read -r pid; do
       }
       renewed="$(/usr/bin/python3 "$LEASE_TOOL" renew-pid "$pid")"
       dev-url set "$url" >/dev/null 2>&1 || true
-      say "dev-up: already running for this checkout (pid $pid)"
+      say "dev-up: already running for this checkout (pid $pid). The start script was skipped. Restart if you pulled in new database migrations or changed startup settings."
       [[ "$renewed" == untracked ]] && reused_name="?" || reused_name="$NAME"
       printf '%s pm2=%s lease=%s reused\n' "$url" "$reused_name" "$renewed"
       exit 0
