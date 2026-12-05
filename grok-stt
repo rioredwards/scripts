@@ -16,8 +16,7 @@
 #   -o FILE     Write transcript to FILE instead of stdout
 #   -h          Show this help
 #
-# Auth: needs XAI_API_KEY in env (loaded from Keychain via launchd) or the
-# Keychain item service "com.rio.api.xai" account "XAI_API_KEY".
+# Auth: fetches XAI_API_KEY from the Keychain on each run via ~/scripts/keyfor.
 #
 # Retries on 408/429/5xx (max 2 retries, exponential backoff). Fatal on 401/403.
 
@@ -70,7 +69,7 @@ workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
 ext="${audio_file##*.}"
-if [[ "${ext,,}" != "mp3" ]]; then
+if [[ "$(tr '[:upper:]' '[:lower:]' <<<"$ext")" != "mp3" ]]; then  # no ${ext,,}: /bin/bash is 3.2
   converted="$workdir/audio.mp3"
   echo "grok-stt: converting $ext → mp3..." >&2
   ffmpeg -y -i "$audio_file" -ar 16000 -ac 1 -b:a 64k "$converted" -loglevel error
@@ -121,7 +120,7 @@ if [[ -z "$text" ]]; then
 fi
 
 if [[ -z "$out_file" ]]; then
-  out_dir="${TMPDIR:-/tmp}grok-stt"
+  out_dir="${TMPDIR:-/tmp}"; out_dir="${out_dir%/}/grok-stt"
   mkdir -p "$out_dir"
   out_file="$out_dir/$(date +%Y%m%d_%H%M%S).txt"
 fi
