@@ -37,8 +37,11 @@ for scenario in duplicate ahead conflict; do
   bash "$sync_script" sync > "$root/output" 2>&1 || rc=$?
   if [ "$scenario" = conflict ]; then
     [ "$rc" -eq 1 ] || fail "conflict must stop with exit 1, got $rc"
-    [ -n "$(git diff --name-only --diff-filter=U)" ] || fail "conflict was lost"
-    [ -d .git/rebase-merge ] || fail "conflicted rebase was not preserved"
+    # dotfiles 5f2b859a: a failed rebase is backed out so later syncs still run.
+    [ ! -d .git/rebase-merge ] || fail "conflicted rebase left in progress"
+    [ -z "$(git status --porcelain)" ] || fail "conflict left changes"
+    [ "$(cat shared)" = changed ] || fail "conflict lost local change"
+    [ "$(git rev-parse git-sync/conflict)" = "$(git rev-parse HEAD)" ] || fail "conflict not marked on git-sync/conflict"
   else
     [ "$rc" -eq 0 ] || { cat "$root/output"; fail "$scenario exited $rc"; }
     [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "$scenario not synced"
