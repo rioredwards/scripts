@@ -10,7 +10,7 @@ set -euo pipefail
 cwd="${AGENT_SESSION_CWD:-}"
 [ -n "$cwd" ] || exit 0
 
-# SPIKE: explicit list. ~/.agents/categories.json maps only Straightaway repos, not tooling repos.
+# Tooling repos, listed here because ~/.agents/categories.json maps only Straightaway repos.
 tooling=(
   "$HOME/scripts"
   "$HOME/.dotfiles"
