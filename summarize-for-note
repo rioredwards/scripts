@@ -10,6 +10,10 @@ while [ "$#" -gt 0 ]; do
     -l|--level) level="${2:-}"; shift 2 ;;
     -l=*|--level=*) level="${1#*=}"; shift ;;
     --strict) strict=1; shift ;;
+    -h|--help)
+      echo "usage: summarize-for-note [-l brief|balanced|deep] [--strict] [text...]  (or text on stdin)"
+      echo "Summarizes text with aitt. Falls back to the original text unless --strict."
+      exit 0 ;;
     --) shift; break ;;
     *) break ;;
   esac
