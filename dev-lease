@@ -20,6 +20,8 @@ import uuid
 TTL = 12 * 60 * 60
 HERE = Path(__file__).resolve()
 LABEL = "com.rioredwards.dev-lease"
+LOG = Path.home() / "Library/Logs/dev-lease.log"
+LOG_KEEP = 500  # lines kept by each scheduled sweep, newest first
 
 
 def directory():
@@ -166,9 +168,32 @@ def macbook_online():
     return peers[0]["Online"]
 
 
+def trim_log():
+    """Keep only the newest LOG_KEEP lines; the hourly job appends forever otherwise."""
+    if LOG.exists():
+        lines = LOG.read_text(errors="replace").splitlines(keepends=True)
+        if len(lines) > LOG_KEEP:
+            # Rewrite in place: launchd already holds this file open for the run's output.
+            with LOG.open("r+") as handle:
+                handle.write("".join(lines[-LOG_KEEP:]))
+                handle.truncate()
+
+
+def note_macbook(online):
+    """Print the MacBook's state only when it changes, so an asleep laptop is one line, not one an hour."""
+    marker = directory() / "macbook-offline"
+    if online:
+        if marker.exists():
+            marker.unlink()
+            print("dev-lease: MacBook back online; sweeping its leases")
+    elif not marker.exists():
+        marker.touch()
+        print("dev-lease: MacBook offline; its leases wait until it is back")
+
+
 def install():
     require_mini()
-    log = Path.home() / "Library/Logs/dev-lease.log"
+    log = LOG
     log.parent.mkdir(parents=True, exist_ok=True)
     path = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -211,9 +236,11 @@ def main(args):
         sweep()
     elif action == "sweep-all":
         require_mini()
+        trim_log()
         local = subprocess.run(["/usr/bin/python3", str(HERE), "sweep"])
-        if not macbook_online():
-            print("dev-lease: MacBook offline; its leases wait for the next sweep")
+        online = macbook_online()
+        note_macbook(online)
+        if not online:
             return int(local.returncode != 0)
         remote = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "macbook",
                                  "PATH=$HOME/scripts:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin /usr/bin/python3 $HOME/scripts/dev-lease sweep"], timeout=120)
