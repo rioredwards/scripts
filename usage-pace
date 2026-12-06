@@ -35,10 +35,12 @@ $(jq -r --argjson p "$2" --argjson r "$3" --argjson now "$now" --argjson keep "$
        then "\(.pct) \(.pct_at)" else "\($p) \($now)" end' "$cache")
 EOF
   fi
+  trap 'rm -f "$cache.$$"' EXIT  # a recorder killed mid-write leaves no temp file behind
   printf '{"pct":%s,"resets_at":%s,"at":%s,"pct_at":%s}\n' "$pct" "$3" "$now" "$pct_at" > "$cache.$$"
   mv "$cache.$$" "$cache"
   exit 0
 fi
+case "${1:-}" in -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
 [ $# -eq 0 ] || { echo "usage-pace: unknown argument: $1" >&2; exit 2; }
 
 [ -f "$cache" ] || { echo "usage-pace: no weekly usage reading yet, system-band or statusline writes $cache" >&2; exit 1; }
