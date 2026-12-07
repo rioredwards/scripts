@@ -33,6 +33,15 @@ elif [ ! -t 0 ]; then
   text="$(cat)"
 fi
 
-[ -n "$text" ] || exit 0
+if [ -z "$text" ]; then
+  echo "text-phone-summary: no text given" >&2
+  exit 1
+fi
 
-printf '%s' "$text" | "$HOME/scripts/summarize-for-note" | "$HOME/scripts/sc" text-phone
+summary="$(printf '%s' "$text" | "$HOME/scripts/summarize-for-note")"
+if [ -z "$summary" ]; then
+  echo "text-phone-summary: summarizer returned nothing; not sending" >&2
+  exit 1
+fi
+
+printf '%s' "$summary" | "$HOME/scripts/sc" text-phone
