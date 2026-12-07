@@ -52,7 +52,11 @@ KEYMAP="$(jq -r '.knobs[] | .key as $k | ([.name] + (.aliases // []))[] | "\(.) 
 
 # friendly name or alias -> env key. Accepts the env key itself so callers can pass either.
 knob_key() {
-  case "$1" in AGENT_*|AGY_*) echo "$1"; return 0 ;; esac
+  case "$1" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  case "$1" in AGENT_*|AGY_*)
+    case "$1" in *[!A-Za-z0-9_]*) return 1 ;; esac
+    echo "$1"; return 0 ;;
+  esac
   _kk="$(printf '%s\n' "$KEYMAP" | awk -v n="$1" '$1==n {print $2; exit}')"
   [ -n "$_kk" ] || return 1
   echo "$_kk"

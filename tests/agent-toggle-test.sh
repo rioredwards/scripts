@@ -23,6 +23,25 @@ want "alias" "$("$t" words)" "words: 200 (profile)"
 "$t" set budget off >/dev/null
 want "toggle alias" "$("$t" loc-budget)" "loc-budget: off"
 
+# Names reach eval, regexes and sourced shell files: reject unsafe text before
+# either reads or writes, while keeping the documented raw-key interface.
+cp "$tmp/.config/agent-hooks/local.sh" "$tmp/before"
+for bad in 'AGENT_X;touch nope' 'AGENT_X$(touch nope)' 'AGENT_.*' 'AGENT_X-Y' 'AGY_X=on' 'words\nAGENT_X'; do
+  for action in show set unset; do
+    rc=0
+    case "$action" in
+      show) "$t" "$bad" >/dev/null 2>&1 || rc=$? ;;
+      set) "$t" set "$bad" on >/dev/null 2>&1 || rc=$? ;;
+      unset) "$t" unset "$bad" >/dev/null 2>&1 || rc=$? ;;
+    esac
+    [ "$rc" = 2 ] || fail "unsafe name accepted: $action $bad"
+    cmp -s "$tmp/before" "$tmp/.config/agent-hooks/local.sh" || fail "unsafe name changed config"
+  done
+done
+"$t" set AGENT_TEST_CUSTOM on >/dev/null
+want "raw key" "$("$t" AGENT_TEST_CUSTOM)" "AGENT_TEST_CUSTOM: on"
+"$t" unset AGENT_TEST_CUSTOM >/dev/null
+
 # an option outside the registry's list is refused
 "$t" set attention sideways >/dev/null 2>&1 && fail "bad option accepted"
 
