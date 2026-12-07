@@ -68,5 +68,21 @@ done
 grep -q '"prompt":"fix the flaky test"' "$tmp/log.jsonl" || { echo "FAIL: log missing prompt"; fail=1; }
 grep -q '"verdict":"error HTTP 500' "$tmp/log.jsonl" || { echo "FAIL: log missing error verdict"; fail=1; }
 
+# Replay damaged stored verdicts through the real Stop entry point. A lock and
+# cache file avoid any API request, just as a later caller reads a saved result.
+cache="$tmp/state/attention-judge/$(printf '%s\n%s' s3 damaged | shasum -a 256 | cut -c1-32)"
+mkdir -p "$cache.lock"
+for damaged in '' nonsense 'bounce' 'bounce unknown' 'bouncegarbage'; do
+  printf '%s' "$damaged" > "$cache"
+  rc=0
+  jq -nc --arg t "$tmp/t.jsonl" '{session_id:"s3", transcript_path:$t, last_assistant_message:"damaged"}' \
+    | PATH="$tmp/bin:$PATH" TMPDIR="$tmp/state" OPENAI_CALL_COUNT_DIR="$tmp/openai-calls" \
+      JUDGE_LOG="$tmp/log.jsonl" AGENT_ATTENTION_JUDGE=bounce AGENT_DELEGATE='' \
+      bash "$repo/hooks/attention-judge.sh" >"$tmp/out" 2>&1 || rc=$?
+  if [ "$rc" != 0 ] || ! jq -e '.systemMessage | contains("unreadable verdict")' "$tmp/out" >/dev/null; then
+    echo "FAIL: damaged verdict '$damaged' did not warn and pass (exit $rc)"; fail=1
+  fi
+done
+
 [ "$fail" -eq 0 ] && echo "attention-judge-test: ok"
 exit "$fail"

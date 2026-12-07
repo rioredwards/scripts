@@ -24,11 +24,20 @@ set -uo pipefail
 . "$HOME/scripts/hooks/lib/attention-judge-lib.sh"
 
 PAYLOAD="$(cat)"
-verdict="$(judge_verdict "$PAYLOAD")"
+verdict="$(judge_verdict "$PAYLOAD")" || verdict="error could not read verdict"
+# Only a recognized verdict can bounce. Empty or corrupt cached output is an
+# infrastructure failure and follows the same warning path as an API failure.
+case "$verdict" in
+  skip|pass|error\ *) ;;
+  *)
+    if ! [[ "$verdict" =~ ^bounce\ (needless_ask|unclear|noise)(,(needless_ask|unclear|noise))*$ ]]; then
+      verdict="error unreadable verdict"
+    fi ;;
+esac
 
 case "$verdict" in
   skip|pass) exit 0 ;;
-  bounce*) [ "${AGENT_ATTENTION_JUDGE:-watch}" = bounce ] || exit 0 ;;
+  bounce\ *) [ "${AGENT_ATTENTION_JUDGE:-watch}" = bounce ] || exit 0 ;;
   error*)
     # Async: Claude hands systemMessage to the agent, not Rio, so it asks for a relay.
     jq -nc --arg m "⚠️ attention-judge failed, reply not judged: ${verdict#error }. Agent: tell Rio this in one line." \
