@@ -277,7 +277,7 @@ class RunnerTests(unittest.TestCase):
     def test_inbox_passes_the_real_pm_gather_validator(self):
         if not PM_GATHER.is_file():
             self.skipTest("project-manager/scripts/pm-gather.sh not on this machine")
-        m = re.search(r"python3 - \"\$1\" <<'PY'\n(.*?)\nPY\n", PM_GATHER.read_text(), re.S)
+        m = re.search(r"python3 - \"\$1\" \"\$PM_DIR/scripts\" <<'PY'\n(.*?)\nPY\n", PM_GATHER.read_text(), re.S)
         self.assertIsNotNone(m, "pm-gather.sh inbox validator not found; update this test")
         validator = Path(self.tmp.name) / "validator.py"
         validator.write_text(m.group(1))
@@ -285,7 +285,7 @@ class RunnerTests(unittest.TestCase):
         for inventory in (BROKEN, CLEAN):
             self.inventory(inventory)
             self.run_tool("--inbox")
-            p = subprocess.run([sys.executable, "-I", str(validator), str(self.inbox)], capture_output=True, text=True)
+            p = subprocess.run([sys.executable, "-I", str(validator), str(self.inbox), str(PM_GATHER.parent)], capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertNotIn("ERROR", p.stdout)
 

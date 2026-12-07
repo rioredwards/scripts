@@ -111,7 +111,8 @@ with tempfile.TemporaryDirectory() as directory:
     # Capture the actual Lua sent by the cue wrapper and exercise its timer.
     bin_dir = home / 'bin'
     bin_dir.mkdir()
-    (bin_dir / 'pgrep').write_text('#!/bin/sh\nexit 0\n')
+    # Simulate Hammerspoon being an ancestor of this process.
+    (bin_dir / 'pgrep').write_text('#!/bin/sh\n[ "$*" = "-ax Hammerspoon" ]\n')
     (bin_dir / 'osascript').write_text('#!/bin/sh\nprintf "%s" "$2" > "$HOME/apple"\n')
     for file in bin_dir.iterdir():
         file.chmod(0o755)
