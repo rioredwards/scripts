@@ -7,7 +7,7 @@
 # note in the transcript (recommendations, or "system is working well, no
 # feedback"), and carries on: it must never stop its work.
 #
-# WHY THE COUNTER IS PER-REPO ($GIT_DIR/retro-loop-count), NOT PER-SESSION:
+# WHY THE COUNTER IS PER-REPO ($GIT_COMMON_DIR/retro-loop-count), NOT PER-SESSION:
 # epics are rolling streams spanning sessions and providers that never reach a
 # terminal `complete`, so a session counter would never accumulate and the retro
 # would never fire. Tool calls against the repo are the one clock that keeps
@@ -38,7 +38,7 @@ hook_is_delegate "$INPUT" && exit 0
 CWD="$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)"
 [ -n "$CWD" ] || exit 0
 
-GD="$(git -C "$CWD" rev-parse --absolute-git-dir 2>/dev/null)" || exit 0
+GD="$(git -C "$CWD" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
 [ -n "$GD" ] && [ -d "$GD" ] || exit 0
 
 EVERY="${AGENT_RETRO_LOOP_EVERY:-500}"
