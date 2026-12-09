@@ -82,7 +82,8 @@ def call_webhook(key_name: str, body: dict) -> None:
     ).stdout.strip()
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), method="POST",
-        headers={"content-type": "application/json"},
+        # Cloudflare in front of the relay rejects urllib's default agent (error 1010).
+        headers={"content-type": "application/json", "user-agent": "hourly-checks"},
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         if not 200 <= resp.status < 300:
