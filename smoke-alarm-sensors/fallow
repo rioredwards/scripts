@@ -66,8 +66,10 @@ def report(repo, data):
         emit(f"{name}:health:{f}:{it.get('name', '')}:{it.get('exceeded', '')}", f, it.get("cyclomatic", 1),
              f"{it.get('name')} exceeded {it.get('exceeded')} (cyclomatic {it.get('cyclomatic')}, cognitive {it.get('cognitive')})")
     for g in data.get("dupes", {}).get("clone_groups", []):
-        paths = sorted({i.get("path", "") for i in g.get("instances", [])})
-        sig = g.get("finding_id") or hashlib.sha1("|".join(paths).encode()).hexdigest()[:12]
+        inst = g.get("instances", [])
+        paths = sorted({i.get("path") or i.get("file") or "" for i in inst})
+        frag = " ".join((inst[0].get("fragment") or "").split()) if inst else ""
+        sig = g.get("finding_id") or hashlib.sha1(("|".join(paths) + "|" + frag).encode()).hexdigest()[:12]
         emit(f"{name}:dupes:{paths[0] if paths else ''}:{sig}", paths[0] if paths else "",
              g.get("line_count", g.get("lines", 1)), f"clone across {', '.join(paths)}")
 
