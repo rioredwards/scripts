@@ -238,6 +238,8 @@ class SharedHooks(unittest.TestCase):
         # Codex has no spawn-time block, so it gets a SubagentStart note instead (L-0212);
         # Claude's Skill-line rule lives in rules.json.
         codex_only = {h for h in codex if h[0].startswith('turn-end/codex-') or h[0] == 'subagent-skill-note.sh'}
+        # The handoff reminder guards the Codex desktop create_thread tool.
+        codex_only.add(('codex-handoff-reminder.sh', ''))
         self.assertEqual(claude - claude_only, codex - codex_only)
 
 
