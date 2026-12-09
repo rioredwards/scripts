@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # task-start.sh: UserPromptSubmit. Rio's task-start rules, delivered when a task starts
 # instead of from the global file, where they fade (L-0213). The agent judges whether the
-# prompt starts a task or asks about past sessions' work (mid-conversation too, L-0008). Delegates get their task from an agent: no output.
+# prompt starts a task or needs information (mid-conversation too, L-0008). Delegates get their
+# task from an agent: no output here; subagent-skill-note.sh gives them the same sesh rule at spawn.
 #
 # Fails open: no jq → exit 0 with no output.
 set -uo pipefail
@@ -35,7 +36,8 @@ if [ -n "$CWD" ] && [ -d "$CWD" ] && git -C "$CWD" rev-parse --git-dir >/dev/nul
   fi
 fi
 
-TASK="If this message starts a task, or asks about work in other sessions (what was asked, decided, done, or why; follow-ups too): load the \`utils:sesh\` skill before other work or answering, using its \`--topic <task>\` mode for a task, and read at its depth, since how it was last done beats docs, defaults, and guesses. Not for replies or questions about this session alone. \`utils:sesh\` is a skill name, not a shell command; its CLI is \`session-handoff\`. Substantial task: use \`/core:captain\` by default; the captain coordinates workers through \`core:loop\`. Tiny, specific task: handle it directly."
+. "$HOME/scripts/hooks/lib/sesh-first.sh"
+TASK="If this message starts a task or needs information you don't have (follow-ups too): ${SESH_FIRST} Not for replies or questions about this session alone. Substantial task: use \`/core:captain\` by default; the captain coordinates workers through \`core:loop\`. Tiny, specific task: handle it directly."
 # Headless Codex runs (scheduled automations, `codex exec`): the prompt is the whole spec, and
 # sesh made nightly jobs copy their previous run instead of judging fresh (janitor, 2026-12-08).
 TRANSCRIPT="$(printf '%s' "$INPUT" | jq -r '.transcript_path // ""' 2>/dev/null)"

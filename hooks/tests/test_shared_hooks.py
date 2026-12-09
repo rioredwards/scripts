@@ -160,10 +160,12 @@ class SharedHooks(unittest.TestCase):
         sessions first and offer core:loop. Delegates get their task from an agent."""
         r = self.run_hook('task-start.sh', {'session_id': 's', 'prompt': 'fix the header'})
         c = json.loads(r.stdout)['hookSpecificOutput']['additionalContext']
-        self.assertIn('load the `utils:sesh` skill', c)
+        self.assertIn('Load the `utils:sesh` skill', c)
         self.assertIn('`--topic <task>` mode', c)
         # Oct 29: a mid-conversation "what did I ask for?" skipped sesh; questions count too.
-        self.assertIn('asks about work in other sessions', c)
+        # Dec 9: sesh and explore are the first stop for almost any information (L-0008).
+        self.assertIn('first stop for almost any information', c)
+        self.assertIn('`core:explore`', c)
         self.assertIn('follow-ups too', c)
         self.assertNotIn('--light', c)
         self.assertIn('skill name, not a shell command', c)
@@ -175,6 +177,23 @@ class SharedHooks(unittest.TestCase):
         self.assertEqual(r.stdout, '')
         r = self.run_hook('task-start.sh', {'session_id': 's', 'prompt': '<task-notification>done</task-notification>'})
         self.assertEqual(r.stdout, '')
+
+    def test_subagent_start_gives_skill_and_sesh_rule(self):
+        """Subagents never see Rio's prompts, so SubagentStart carries the same sesh-first rule
+        (Dec 9: a subagent diagnosed a 502 cold). Lookup-only helpers stay quiet."""
+        for payload in ({'session_id': 's', 'agent_id': 'a', 'agent_type': 'general-purpose'},
+                        {'session_id': 's', 'turn_id': 't'}):
+            r = self.run_hook('subagent-skill-note.sh', payload)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = json.loads(r.stdout)['hookSpecificOutput']
+            self.assertEqual(out['hookEventName'], 'SubagentStart')
+            c = out['additionalContext']
+            self.assertIn('load that skill first', c)
+            self.assertIn('first stop for almost any information', c)
+            self.assertIn('`utils:sesh`', c)
+            self.assertIn('`core:explore`', c)
+        r = self.run_hook('subagent-skill-note.sh', {'session_id': 's', 'agent_type': 'web-fetch'})
+        self.assertEqual((r.returncode, r.stdout), (0, ''))
 
     def test_task_start_skips_headless_codex_runs(self):
         """Scheduled automations and `codex exec` follow their prompt: sesh made the nightly
@@ -249,9 +268,9 @@ class SharedHooks(unittest.TestCase):
             return set(re.findall(r'scripts/hooks/([\w./-]+?)\\?"(?: (tool|response)\b)?', text))
         claude, codex = hooks('.dotfiles/.claude/settings.json'), hooks('.dotfiles/.codex/hooks.json')
         claude_only = {h for h in claude if h[0].startswith('turn-end/claude-')}
-        # Codex has no spawn-time block, so it gets a SubagentStart note instead (L-0212);
-        # Claude's Skill-line rule lives in rules.json.
-        codex_only = {h for h in codex if h[0].startswith('turn-end/codex-') or h[0] == 'subagent-skill-note.sh'}
+        # Scope-guard tracer, Claude only until it widens (L-0053; review: 2026-12-23).
+        claude_only.add(('task-budget.sh', ''))
+        codex_only = {h for h in codex if h[0].startswith('turn-end/codex-')}
         # The handoff reminder guards the Codex desktop create_thread tool.
         codex_only.add(('codex-handoff-reminder.sh', ''))
         self.assertEqual(claude - claude_only, codex - codex_only)
