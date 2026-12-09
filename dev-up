@@ -44,6 +44,20 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git rep
 cd "$ROOT"
 # One pm2 name per checkout: worktrees share a basename, so add a path hash.
 NAME="dev-$(basename "$ROOT")-$(printf '%s' "$ROOT" | shasum | cut -c1-6)"
+# portless labels a linked worktree by its branch, but a detached-HEAD or
+# main/master worktree gets no label and takes the primary checkout's bare name,
+# so the primary's dev-up then fails on the clash. Label those by directory name,
+# or by the parent's when the worktree dir repeats the repo name (Codex's
+# worktrees/<id>/<repo> layout).
+common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
+if [[ -z "${PORTLESS_PREFIX+set}" && "$(git rev-parse --absolute-git-dir)" != "$common_dir" ]]; then
+  case "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)" in
+    HEAD|main|master)
+      label="$(basename "$ROOT")"
+      [[ "$label" == "$(basename "$(dirname "$common_dir")")" ]] && label="$(basename "$(dirname "$ROOT")")"
+      export PORTLESS_PREFIX="$label" ;;
+  esac
+fi
 
 # ── 1. What to run ────────────────────────────────────────────────────────────
 CMD=()

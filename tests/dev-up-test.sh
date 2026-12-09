@@ -91,4 +91,46 @@ export DESKTOP_HEALTH='{"ok":true}' DESKTOP_CWD="$tmp/other-checkout"
 run
 [ "$rc" -eq 1 ] || fail "different desktop checkout: exit $rc ($out)"
 
+# Worktree naming: a detached or main worktree gets PORTLESS_PREFIX from its dir
+# name (portless would give it the primary's bare name); a branch worktree and
+# the primary checkout get none; a caller's PORTLESS_PREFIX wins. The pm2 stub
+# records the prefix it was started with, then fails so nothing else runs.
+wt_repo="$tmp/wt-repo"; mkdir -p "$wt_repo"
+git -C "$wt_repo" init -q -b main
+printf '#!/bin/sh\n' > "$wt_repo/start_dev.sh"; chmod +x "$wt_repo/start_dev.sh"
+git -C "$wt_repo" add start_dev.sh
+git -C "$wt_repo" -c user.name=t -c user.email=t@t commit -qm init
+git -C "$wt_repo" worktree add -q --detach "$tmp/pr-661-before"
+git -C "$wt_repo" worktree add -q -b feature/x "$tmp/branch-wt"
+cat > "$tmp/bin/pm2" <<'STUB'
+#!/bin/sh
+case "$1" in
+  start) printf '%s' "${PORTLESS_PREFIX-unset}" > "$PREFIX_SEEN"; exit 1 ;;
+  *) exit 0 ;;
+esac
+STUB
+chmod +x "$tmp/bin/pm2"
+rm -f "$PORTLESS_ROUTE" "$PORTLESS_FAIL"
+export PREFIX_SEEN="$tmp/prefix-seen" DEV_UP_LOG_DIR="$tmp/logs"
+prefix_for() {  # prefix_for <dir> [prefix]: PORTLESS_PREFIX pm2 saw when dev-up started there
+  rm -f "$PREFIX_SEEN"
+  if [ $# -gt 1 ]; then
+    (cd "$1" && PORTLESS_PREFIX="$2" "$dev_up" >"$tmp/prefix-out" 2>&1) || true
+  else
+    (cd "$1" && unset PORTLESS_PREFIX && "$dev_up" >"$tmp/prefix-out" 2>&1) || true
+  fi
+  cat "$PREFIX_SEEN" 2>/dev/null || echo "pm2 start not reached: $(tail -3 "$tmp/prefix-out")"
+}
+got="$(prefix_for "$tmp/pr-661-before")"
+[ "$got" = pr-661-before ] || fail "detached worktree prefix: got '$got'"
+got="$(prefix_for "$tmp/branch-wt")"
+[ "$got" = unset ] || fail "branch worktree should keep portless naming: got '$got'"
+got="$(prefix_for "$wt_repo")"
+[ "$got" = unset ] || fail "primary checkout should have no prefix: got '$got'"
+git -C "$wt_repo" worktree add -q --detach "$tmp/codex/a6bc/wt-repo"
+got="$(prefix_for "$tmp/codex/a6bc/wt-repo")"
+[ "$got" = a6bc ] || fail "Codex-layout worktree should use its parent dir: got '$got'"
+got="$(prefix_for "$tmp/pr-661-before" mine)"
+[ "$got" = mine ] || fail "caller PORTLESS_PREFIX should win: got '$got'"
+
 echo "dev-up tests: ok"
