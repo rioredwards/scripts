@@ -208,9 +208,11 @@ def routes():
     except FileNotFoundError:
         return []
 
-def owner(https_port):
+def owner(https_port, backend_ports=()):
+    """The portless route behind a mapping: by its tailnet port, or by the app port the
+    mapping proxies to (portless leaves tailscaleHttpsPort unset on most routes)."""
     for r in routes():
-        if r.get("tailscaleHttpsPort") == https_port:
+        if r.get("tailscaleHttpsPort") == https_port or r.get("port") in backend_ports:
             return r
     return None
 
@@ -227,7 +229,7 @@ if mode == "reclaim":
     for port, bk in sorted(mappings().items()):
         if port not in PORTLESS_PORTS or not bk or any(alive(b) for b in bk):
             continue
-        o = owner(port)
+        o = owner(port, bk)
         if o and pid_alive(o.get("pid", 0)):
             print(f"dev-up: leaving dead serve mapping :{port} -> {bk} alone, live portless supervisor pid {o['pid']} ({o['hostname']}) owns it", file=sys.stderr)
             continue
@@ -267,7 +269,17 @@ fi
 LOG="${DEV_UP_LOG_DIR:-$HOME/.local/state/dev-up}/$NAME.log"
 mkdir -p "$(dirname "$LOG")"; : > "$LOG"
 find "$(dirname "$LOG")" -name '*.log' -mtime +14 -delete  # bound: drop logs of checkouts unused for 14 days
-started="$(pm2 start portless --name "$NAME" --interpreter none --cwd "$ROOT" --no-autorestart \
+# The server outlives the agent that started it; its lease decides when it stops.
+# Agent hosts tie processes to a session by inherited env: T3 Code attributes
+# listening processes to a thread by T3CODE_THREAD_ID, and servers carrying it were
+# SIGKILLed the second T3 released that thread's session, leaving dead tailnet
+# mappings (502). Start pm2 without any agent session ids.
+session_env=()
+for k in $(compgen -e); do
+  [[ $k =~ ^(T3CODE_|CLAUDE_CODE_|CLAUDE_AGENT_SDK_|CODEX_COMPANION_|CODEX_THREAD_|CODEX_SESSION_) \
+     || $k == CLAUDE_PID || $k == CLAUDECODE ]] && session_env+=(-u "$k")
+done
+started="$(env ${session_env[@]+"${session_env[@]}"} pm2 start portless --name "$NAME" --interpreter none --cwd "$ROOT" --no-autorestart \
   --kill-timeout 20000 --output "$LOG" --error "$LOG" -- run --tailscale "${CMD[@]}" 2>&1)" \
   || die "pm2 start failed: $(printf '%s' "$started" | tail -5). Fix that, then rerun: dev-up"
 lease="$(/usr/bin/python3 "$LEASE_TOOL" create "$NAME")"
