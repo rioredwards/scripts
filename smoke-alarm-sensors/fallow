@@ -2,9 +2,10 @@
 """Smoke-alarm sensor: fallow findings (dead code, dupes, health, cycles) for JS/TS repos.
 
 Usage: fallow REPO_PATH...   Prints JSON lines {"sensor","key","file","value","detail"}.
-Exit non-zero only when the sensor itself is broken (e.g. npx missing).
+Keys hold no line numbers or content hashes, so edits that move code don't make "new" findings.
+Exit 1 when the sensor is broken: npx missing, or fallow failing or timing out on any repo.
+Runs with --no-cache so nothing is written into the scanned repos.
 """
-import hashlib
 import json
 import os
 import shutil
@@ -15,9 +16,13 @@ VERSION = "3.55.0"
 TIMEOUT = int(os.environ.get("FALLOW_SENSOR_TIMEOUT", "300"))
 JS_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 SYMBOL_FIELDS = ("export_name", "package_name", "binary_name", "name", "member_name", "specifier", "source")
-
-
+HOME = os.path.expanduser("~")
 FOUND = {}
+
+
+def tilde(path):
+    """Repo key prefix: the full path with ~ for home, so two repos with one folder name never share keys."""
+    return "~" + path[len(HOME):] if path.startswith(HOME + "/") else path
 
 
 def emit(key, file, value, detail):
@@ -51,16 +56,15 @@ def item_file(it):
 
 
 def item_symbol(it):
+    """The finding's symbol, or "" when the file alone names it (unused file, cycle)."""
     for f in SYMBOL_FIELDS:
         if it.get(f):
             return str(it[f])
-    if it.get("finding_id"):
-        return it["finding_id"]
-    return hashlib.sha1(json.dumps(it, sort_keys=True).encode()).hexdigest()[:12]
+    return ""
 
 
 def report(repo, data):
-    name = os.path.basename(os.path.abspath(repo))
+    name = tilde(os.path.abspath(repo))
     for cat, items in data.get("check", {}).items():
         if not isinstance(items, list):
             continue
@@ -70,14 +74,12 @@ def report(repo, data):
             emit(f"{name}:{cat}:{f}:{sym}", f, 1, f"{cat} {sym}")
     for it in data.get("health", {}).get("findings", []):
         f = it.get("path", "")
-        emit(f"{name}:health:{f}:{it.get('name', '')}:{it.get('exceeded', '')}", f, it.get("cyclomatic", 1),
+        emit(f"{name}:health:{f}:{it.get('name', '')}", f, it.get("cyclomatic", 1),
              f"{it.get('name')} exceeded {it.get('exceeded')} (cyclomatic {it.get('cyclomatic')}, cognitive {it.get('cognitive')})")
     for g in data.get("dupes", {}).get("clone_groups", []):
-        inst = g.get("instances", [])
-        paths = sorted({i.get("path") or i.get("file") or "" for i in inst})
-        frag = " ".join((inst[0].get("fragment") or "").split()) if inst else ""
-        sig = g.get("finding_id") or hashlib.sha1(("|".join(paths) + "|" + frag).encode()).hexdigest()[:12]
-        emit(f"{name}:dupes:{paths[0] if paths else ''}:{sig}", paths[0] if paths else "",
+        # One key per set of files: several clone groups between the same files sum their lines.
+        paths = sorted({i.get("path") or i.get("file") or "" for i in g.get("instances", [])})
+        emit(f"{name}:dupes:{'|'.join(paths)}", paths[0] if paths else "",
              g.get("line_count", g.get("lines", 1)), f"clone across {', '.join(paths)}")
 
 
@@ -89,23 +91,28 @@ def main():
     if not shutil.which("npx"):
         print("fallow sensor: npx not found", file=sys.stderr)
         return 1
+    # A repo fallow can't read breaks the whole sensor: emitting partial results would drop that
+    # repo's keys from the baseline and re-flag them all as new once it works again.
+    failed = []
     for repo in repos:
         if not has_js_sources(repo):
             continue
-        name = os.path.basename(os.path.abspath(repo))
         try:
-            r = subprocess.run(["npx", "-y", f"fallow@{VERSION}", "--format", "json"], cwd=repo,
+            r = subprocess.run(["npx", "-y", f"fallow@{VERSION}", "--format", "json", "--no-cache"], cwd=repo,
                                capture_output=True, text=True, timeout=TIMEOUT)
             if not r.stdout.strip():
                 raise RuntimeError(f"exit {r.returncode}: {r.stderr.strip()[:300]}")
             data = json.loads(r.stdout)
         except subprocess.TimeoutExpired:
-            emit(f"{name}:sensor-error", "", 1, f"fallow timed out after {TIMEOUT}s")
+            failed.append(f"{repo}: timed out after {TIMEOUT}s")
             continue
-        except Exception as e:
-            emit(f"{name}:sensor-error", "", 1, f"fallow failed: {e}")
+        except (RuntimeError, json.JSONDecodeError) as e:
+            failed.append(f"{repo}: {e}")
             continue
         report(repo, data)
+    if failed:
+        print("fallow sensor: fallow failed on " + "; ".join(failed), file=sys.stderr)
+        return 1
     for f in FOUND.values():
         print(json.dumps(f))
     return 0

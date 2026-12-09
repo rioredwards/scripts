@@ -2,7 +2,7 @@
 """Smoke-alarm sensor: shellcheck (warning+) on tracked bash/sh scripts, ruff on tracked Python.
 
 Usage: lint REPO_PATH...   Prints JSON lines {"sensor","key","file","value","detail"}.
-Key = repo:file:rule, value = count. Exit non-zero only when the sensor itself is broken.
+Key = REPO:file:rule (REPO with ~ for home), value = count. Exit non-zero only when the sensor itself is broken.
 """
 import collections
 import json
@@ -10,6 +10,14 @@ import os
 import shutil
 import subprocess
 import sys
+
+
+HOME = os.path.expanduser("~")
+
+
+def tilde(path):
+    """Repo key prefix: the full path with ~ for home, so two repos with one folder name never share keys."""
+    return "~" + path[len(HOME):] if path.startswith(HOME + "/") else path
 
 
 def emit(key, file, value, detail):
@@ -76,7 +84,7 @@ def main():
             print(f"lint sensor: {tool} not found", file=sys.stderr)
             return 1
     for repo in repos:
-        name = os.path.basename(os.path.abspath(repo))
+        name = tilde(os.path.abspath(repo))
         files = tracked(repo)
         sh = [f for f in files if is_shell(repo, f)]
         py = [f for f in files if f.endswith(".py")]

@@ -4,7 +4,8 @@
   hygiene REPO...
 
 Tracked files only. Three checks, each a JSON line per finding:
-  dup:<blob>       identical tracked files within or across repos (value = copies). Skips files under
+  dup:<path>       identical tracked files within or across repos, keyed by the first copy's path so
+                   editing every copy alike keeps the key (value = copies). Skips files under
                    MIN_BYTES, LICENSE-style files, SVG and binary assets, and anything size.budgets skips.
   symlink:<path>   a tracked symlink whose target is missing (value 1). Found by path_drift_audit.py.
   orphan:<path>    a script or doc in an agent-system repo (~/scripts, ~/dev/agent-skills,
@@ -103,7 +104,7 @@ def duplicates(size, rules, files):
             continue
         paths = sorted(size.tilde(os.path.join(repo, rel)) for repo, rel in members)
         shown = ", ".join(paths[:SHOWN]) + (f" (+{len(paths) - SHOWN} more)" if len(paths) > SHOWN else "")
-        emit(f"dup:{sha[:12]}", paths[0], len(paths), f"{len(paths)} identical copies, {sizes[sha]} bytes: {shown}")
+        emit(f"dup:{paths[0]}", paths[0], len(paths), f"{len(paths)} identical copies, {sizes[sha]} bytes: {shown}")
 
 
 def dead_symlinks(size, repos, files):

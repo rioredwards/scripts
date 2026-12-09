@@ -113,7 +113,7 @@ web-research | skip: covered by ~/tools/web-research/test.sh
 # --- test suites of ~/dev repos (offline unit tests only: no network, dev server, browser or secrets; each runs well under 30s)
 # A repo joins by adding a line here; node repos need node_modules already installed.
 agent-skills-grumbo-tests | [120s] sh -c 'cd "$HOME/dev/agent-skills/plugins/utils/skills/grumbo/tests" && for t in *.sh; do bash "$t" || exit 1; done'
-agent-skills-gather-tests | sh -c 'cd "$HOME/dev/agent-skills/plugins/utils/scripts/tests" && python3 test_gather_context.py'
+agent-skills-gather-tests | sh -c 'cd "$HOME/dev/agent-skills/plugins/utils/scripts/tests" && PATH="$HOME/dev/agent-sessions/bin:$PATH" uv run --quiet --project "$HOME/dev/agent-sessions" python test_gather_context.py'
 project-manager-tests | [120s] "$HOME/dev/project-manager/scripts/test.sh"
 agent-router-tests | sh -c 'cd "$HOME/dev/agent-router" && pnpm test:unit'
 my-controls-tests | sh -c 'cd "$HOME/dev/my-controls" && pnpm test'
