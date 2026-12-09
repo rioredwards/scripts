@@ -19,6 +19,10 @@ VALUE_FLAGS = {
     "--add-blocking", "--remove-blocking", "--attach",
 }
 BOOL_FLAGS = {"--remove-milestone", "--remove-parent", "--remove-type"}
+SEPARATORS = set(";&|()\n")
+# A shell redirection ends nothing but is not an issue argument: `2>&1`, `>/dev/null`, `> out`.
+REDIRECT = re.compile(r"\d*(?:>>?|>\||<>|<<?<?)(.*)", re.S)
+FORM = "Accepted form: gh issue edit <number or issue URL> --repo owner/repo [--title ...] [--body-file /absolute/path] [label flags]."
 
 
 def deny(reason):
@@ -81,8 +85,10 @@ def verify(change):
 
 def shell_changes(command):
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+        # Newlines separate commands; backslash-newline continues one.
+        lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars="".join(SEPARATORS))
         lexer.whitespace_split = True
+        lexer.whitespace = lexer.whitespace.replace("\n", "")
         lexer.commenters = ""
         tokens = list(lexer)
     except ValueError:
@@ -100,8 +106,16 @@ def shell_changes(command):
         n = 0
         while n < len(args):
             arg = args[n]
-            if arg in {";", "&&", "||", "|"}:
+            if arg == "&" and n + 1 < len(args) and args[n+1].startswith(">"):
+                n, arg = n + 1, args[n+1]  # &> or &>>
+            if set(arg) <= SEPARATORS:
                 break
+            redirect = REDIRECT.fullmatch(arg)
+            if redirect:
+                if not redirect[1]:  # target is the next token; `2>&1` lexes as 2>, &, 1
+                    n += 2 if n + 1 < len(args) and args[n+1] == "&" else 1
+                n += 1
+                continue
             flag, eq, value = arg.partition("=")
             if not eq and len(flag) > 2 and flag[:2] in {"-R", "-l", "-b", "-F"}:
                 flag, value, eq = flag[:2], flag[2:], "="
@@ -127,15 +141,17 @@ def shell_changes(command):
                 elif flag in {"--body", "-b"}:
                     change["body"] = value
                 elif flag in {"--body-file", "-F"}:
+                    if value == "-":
+                        deny("--body-file - (stdin or heredoc) cannot be checked before it runs. Write the body file in an earlier tool call, then pass --body-file /absolute/path.")
+                    path = Path(value)
+                    if not path.is_absolute():
+                        if {"cd", "pushd"} & set(tokens[:i]):
+                            deny(f"Relative --body-file {value} cannot be checked after a cd in the same command. Pass --body-file /absolute/path.")
+                        path = Path(payload.get("cwd") or os.getcwd()) / path
                     try:
-                        path = Path(value)
-                        if not path.is_absolute():
-                            path = Path(payload.get("cwd") or os.getcwd()) / path
-                        change["body"] = path.read_text() if value != "-" else None
-                        if change["body"] is None:
-                            raise ValueError()
+                        change["body"] = path.read_text()
                     except (OSError, ValueError):
-                        deny("Supply an inspectable body or body file; stdin bodies cannot be checked before execution.")
+                        deny(f"Cannot read body file {path}. It must exist before this tool call: write it in an earlier call, then pass --body-file /absolute/path.")
             elif "number" not in change:
                 target = re.fullmatch(r"https://github.com/([\w.-]+/[\w.-]+)/issues/(\d+)", arg)
                 if target:
@@ -143,12 +159,12 @@ def shell_changes(command):
                 elif arg.isdigit():
                     change["number"] = arg
                 else:
-                    deny("Use a literal issue number or GitHub issue URL.")
+                    deny(f"Issue target {arg!r} is not a literal issue number or GitHub issue URL. " + FORM)
             else:
-                deny("Use one issue target per write, with explicit flags.")
+                deny(f"Extra argument {arg!r} after issue {change['number']}: one issue per write. " + FORM + " End the gh command with ;, &&, | or a newline before the next command.")
             n += 1
         if not change["create"] and "number" not in change:
-            deny("Use a literal issue number or GitHub issue URL.")
+            deny("No issue target. " + FORM)
         yield change
 
 

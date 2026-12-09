@@ -116,6 +116,38 @@ class Guard(unittest.TestCase):
         self.assertTrue(self.shell("gh issue edit 1 -Rowner/repo --remove-label=P1 --add-label=P2"))
         self.assertTrue(self.shell("gh issue new -Rowner/repo -lP1 -bseed"))
 
+    def test_single_target_edits_pass(self):
+        body = self.bin / "body.md"
+        body.write_text(f"new plan\n\n{RECORD}")
+        for command in (
+            "gh issue edit 1 -R owner/repo --title 'fix(x): new title'",
+            f"gh issue edit 1 -R owner/repo --body-file {body}",
+            f"gh issue edit https://github.com/owner/repo/issues/1 --title t --body-file {body}",
+            f"gh issue edit 1 -R owner/repo --body-file {body} 2>&1 | tail -2",
+            "gh issue edit 1 -R owner/repo --add-label Ready >/dev/null && echo ok",
+            "gh issue edit 1 -R owner/repo --add-label Ready &>/dev/null; echo ok",
+            "gh issue edit 1 -R owner/repo --add-label Ready > out.txt 2>err.txt",
+            "gh issue edit 1 \\\n  -R owner/repo \\\n  --title t",
+            "gh issue edit 1 -R owner/repo --title t\ngh issue view 1 -R owner/repo",
+        ):
+            self.assertFalse(self.shell(command), command)
+
+    def test_relative_body_file(self):
+        (ROOT / "tests" / ".issue-priority-body.md").write_text(f"x\n\n{RECORD}")
+        try:
+            self.assertFalse(self.shell("gh issue edit 1 -R owner/repo --body-file tests/.issue-priority-body.md"))
+            self.assertTrue(self.shell("cd tests && gh issue edit 1 -R owner/repo --body-file .issue-priority-body.md"))
+        finally:
+            (ROOT / "tests" / ".issue-priority-body.md").unlink()
+        self.assertTrue(self.shell("gh issue edit 1 -R owner/repo --body-file missing.md"))
+        self.assertTrue(self.shell("gh issue edit 1 -R owner/repo --body-file - <<'EOF'\nx\nEOF"))
+
+    def test_multi_target_still_rejected(self):
+        for command in ("gh issue edit 1 2 -R owner/repo --title t",
+                        "gh issue edit 1 -R owner/repo --title t 2",
+                        "gh issue edit 1 -R owner/repo --title t 2>/dev/null 2"):
+            self.assertTrue(self.shell(command), command)
+
     def test_dynamic_label_rejected(self):
         self.assertTrue(self.shell('gh issue edit 1 -R owner/repo --add-label "$LABEL"'))
 
