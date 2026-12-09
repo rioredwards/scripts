@@ -35,5 +35,14 @@ if [ -n "$CWD" ] && [ -d "$CWD" ] && git -C "$CWD" rev-parse --git-dir >/dev/nul
   fi
 fi
 
-jq -nc --arg c "${WARN}${MAIL_CONTEXT}If this message starts a task, or asks about work in other sessions (what was asked, decided, done, or why; follow-ups too): load the \`utils:sesh\` skill before other work or answering, using its \`--topic <task>\` mode for a task, and read at its depth, since how it was last done beats docs, defaults, and guesses. Not for replies or questions about this session alone. \`utils:sesh\` is a skill name, not a shell command; its CLI is \`session-handoff\`. Substantial task: use \`/core:captain\` by default; the captain coordinates workers through \`core:loop\`. Tiny, specific task: handle it directly." \
+TASK="If this message starts a task, or asks about work in other sessions (what was asked, decided, done, or why; follow-ups too): load the \`utils:sesh\` skill before other work or answering, using its \`--topic <task>\` mode for a task, and read at its depth, since how it was last done beats docs, defaults, and guesses. Not for replies or questions about this session alone. \`utils:sesh\` is a skill name, not a shell command; its CLI is \`session-handoff\`. Substantial task: use \`/core:captain\` by default; the captain coordinates workers through \`core:loop\`. Tiny, specific task: handle it directly."
+# Headless Codex runs (scheduled automations, `codex exec`): the prompt is the whole spec, and
+# sesh made nightly jobs copy their previous run instead of judging fresh (janitor, 2026-12-08).
+TRANSCRIPT="$(printf '%s' "$INPUT" | jq -r '.transcript_path // ""' 2>/dev/null)"
+if [ -f "$TRANSCRIPT" ] && head -n 1 "$TRANSCRIPT" \
+  | jq -e '.payload.thread_source == "automation" or .payload.source == "exec"' >/dev/null 2>&1; then
+  TASK=""
+fi
+[ -n "${WARN}${MAIL_CONTEXT}${TASK}" ] || exit 0
+jq -nc --arg c "${WARN}${MAIL_CONTEXT}${TASK}" \
   '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$c}}'

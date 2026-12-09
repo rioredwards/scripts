@@ -176,6 +176,20 @@ class SharedHooks(unittest.TestCase):
         r = self.run_hook('task-start.sh', {'session_id': 's', 'prompt': '<task-notification>done</task-notification>'})
         self.assertEqual(r.stdout, '')
 
+    def test_task_start_skips_headless_codex_runs(self):
+        """Scheduled automations and `codex exec` follow their prompt: sesh made the nightly
+        janitor copy its previous run. Interactive Codex sessions still get the nudge."""
+        with tempfile.TemporaryDirectory() as td:
+            for meta, quiet in (({'thread_source': 'automation', 'source': 'vscode'}, True),
+                                ({'source': 'exec'}, True),
+                                ({'source': 'vscode'}, False)):
+                with self.subTest(meta=meta):
+                    t = Path(td) / 'rollout.jsonl'
+                    t.write_text(json.dumps({'type': 'session_meta', 'payload': meta}) + '\n')
+                    r = self.run_hook('task-start.sh', {'prompt': 'run the janitor', 'transcript_path': str(t)})
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(r.stdout == '', quiet, r.stdout)
+
     def test_work_email_prompt_routes_to_work_account(self):
         for prompt in (
             'can you access my work email?',
