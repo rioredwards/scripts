@@ -6,7 +6,7 @@
   smoke-alarm accept KEY    # accept an open item: its current value becomes the baseline
 
 Scope: every primary git checkout up to two levels under $DEV_ROOT (default ~/dev; linked worktrees and
-hidden folders skipped), plus ~/scripts, ~/.dotfiles and ~/tools. Discovery reuses dev-scan. Extra
+hidden folders skipped; under straightaway/ only straightaway-next), plus ~/scripts, ~/.dotfiles and ~/tools. Discovery reuses dev-scan. Extra
 clones of one origin remote are skipped (the report names them): they are copies, not more code.
 
 Sensors: each executable in smoke-alarm-sensors/ next to this script runs as `<sensor> REPO...` with a
@@ -41,12 +41,14 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from smoke_alarm_ratchet import load_state, ratchet, save_state  # noqa: E402
+from smoke_alarm_report import inbox_line, report, show  # noqa: E402
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 HOME = os.path.expanduser("~")
 KEEP_REPORTS = 14
 SOURCE = "smoke-alarm"
-TOP = 10
-MAX_ROWS = 200
 FIELDS = ("sensor", "key", "file", "value", "detail")
 
 
@@ -59,16 +61,18 @@ def env_path(name, *default):
     return os.environ.get(name) or os.path.join(*default)
 
 
-def tilde(path):
-    return "~" + path[len(HOME):] if path == HOME or path.startswith(HOME + "/") else path
-
-
 def load_scan():
     loader = importlib.machinery.SourceFileLoader("dev_scan_mod", os.path.join(HERE, "dev-scan"))
     spec = importlib.util.spec_from_loader("dev_scan_mod", loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+def in_straightaway_legacy(root, repo):
+    """Among Straightaway repos only straightaway-next is scanned."""
+    rel = os.path.relpath(repo, root).split(os.sep)
+    return rel[0] == "straightaway" and rel[1:2] != ["straightaway-next"]
 
 
 def discover():
@@ -88,6 +92,7 @@ def discover():
                 repos.append(first)
             else:
                 repos += [s for s in scan.subdirs(first) if scan.is_main_checkout(s)]
+        repos = [r for r in repos if not in_straightaway_legacy(root, r)]
         repos += [e for e in extras if scan.is_main_checkout(e)]
     for repo in repos:
         if not os.path.isdir(os.path.join(repo, ".git")):
@@ -168,142 +173,6 @@ def run_sensor(path, repos, timeout):
         return name, parse(name, out.stdout), None, took
     except ValueError as error:
         return name, None, f"bad output: {error}", took
-
-
-def load_state(path):
-    if not os.path.exists(path):
-        return None
-    with open(path, encoding="utf-8") as handle:
-        state = json.load(handle)  # corrupt state raises: fail loud, never guess
-    if not isinstance(state, dict) or not isinstance(state.get("baseline"), dict) or not isinstance(state.get("open"), dict):
-        raise SystemExit(f"smoke-alarm: {path} is not a smoke-alarm state file")
-    return state
-
-
-def save_state(path, state):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(state, handle, indent=1, sort_keys=True)
-    os.replace(tmp, path)
-
-
-def grew(value, base):
-    return value is not None and base is not None and value > base
-
-
-def ratchet(state, findings, today):
-    """Apply one run. Returns (new state, summary). state None = first run: baseline everything."""
-    if state is None:
-        baseline = {k: f["value"] for k, f in findings.items()}
-        return {"baseline": baseline, "open": {}}, {"first": True, "new": [], "open": [], "fixed": [], "lowered": 0}
-    baseline, still_open = dict(state["baseline"]), {}
-    new, fixed, lowered = [], [], 0
-    for key, item in state["open"].items():
-        cur = findings.get(key)
-        was = item.get("was")
-        if cur is None or (was is not None and not grew(cur["value"], was)):
-            fixed.append(key)
-            continue
-        still_open[key] = dict(item, value=cur["value"], file=cur["file"], detail=cur["detail"])
-    for key, cur in findings.items():
-        if key in still_open or key in fixed:
-            continue
-        if key not in baseline or grew(cur["value"], baseline[key]):
-            was = baseline.get(key)
-            still_open[key] = {"value": cur["value"], "was": was, "since": today, "file": cur["file"], "detail": cur["detail"]}
-            new.append(key)
-    for key in list(baseline):
-        cur = findings.get(key)
-        if cur is None:
-            del baseline[key]
-            lowered += 1
-        elif key not in still_open and cur["value"] is not None and baseline[key] is not None and cur["value"] < baseline[key]:
-            baseline[key] = cur["value"]
-            lowered += 1
-    summary = {"first": False, "new": new, "open": sorted(k for k in still_open if k not in new), "fixed": fixed, "lowered": lowered}
-    return {"baseline": baseline, "open": still_open}, summary
-
-
-def cell(text):
-    return str(text).replace("|", "\\|").replace("\n", " ")
-
-
-def show(value):
-    if value is None:
-        return "-"
-    return str(int(value)) if float(value).is_integer() else str(value)
-
-
-def item_rows(name, keys, state):
-    rows = []
-    for key in sorted(keys, key=lambda k: (-(state["open"][k]["value"] or 0), k))[:MAX_ROWS]:
-        item = state["open"][key]
-        was = "new" if item["was"] is None else f"{show(item['was'])} -> {show(item['value'])}"
-        rows.append(f"| {name} | `{cell(key)}` | {show(item['value'])} | {was} | {item['since']} | {cell(item['detail'])} |")
-    if len(keys) > MAX_ROWS:
-        rows.append(f"| {name} | ...and {len(keys) - MAX_ROWS} more | | | | |")
-    return rows
-
-
-def report(date, repos, skipped, results, dry):
-    lines = [f"# Smoke alarm {date}{' (dry run)' if dry else ''}", "",
-             f"Scanned {len(repos)} repos. Report only: nothing was changed. "
-             "Accept an open item with `smoke-alarm accept KEY`.", ""]
-    if skipped:
-        lines += ["Skipped extra clones: " + ", ".join(f"{tilde(c)} (same remote as {tilde(k)})" for c, k in skipped), ""]
-    broken = [r for r in results if r["error"]]
-    if broken:
-        lines += ["## Broken sensors", ""]
-        lines += [f"- **{r['name']}** BROKE: {cell(r['error'])}" for r in broken]
-        lines.append("")
-    for title, part in (("New tonight", "new"), ("Still open", "open")):
-        rows = []
-        for r in results:
-            if not r["error"] and r["summary"][part]:
-                rows += item_rows(r["name"], r["summary"][part], r["state"])
-        count = sum(len(r["summary"][part]) for r in results if not r["error"])
-        lines += [f"## {title} ({count})", ""]
-        if rows:
-            lines += ["| sensor | key | value | was | since | detail |", "| --- | --- | --- | --- | --- | --- |", *rows]
-        else:
-            lines.append("None.")
-        lines.append("")
-    lines += ["## Sensors", "", "| sensor | findings | baselined | new | open | fixed | baseline lowered | seconds |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
-    for r in results:
-        if r["error"]:
-            lines.append(f"| {r['name']} | BROKE | | | | | | {r['seconds']:.0f} |")
-            continue
-        s, st = r["summary"], r["state"]
-        note = " (first run)" if s["first"] else ""
-        lines.append(f"| {r['name']}{note} | {len(r['findings'])} | {len(st['baseline'])} | {len(s['new'])} | "
-                     f"{len(st['open'])} | {len(s['fixed'])} | {s['lowered']} | {r['seconds']:.0f} |")
-    lines.append("")
-    lines += [f"## Biggest known items (top {TOP} per sensor)", ""]
-    for r in results:
-        if r["error"] or not r["findings"]:
-            continue
-        top = sorted(r["findings"].items(), key=lambda kv: (-(kv[1]["value"] or 0), kv[0]))[:TOP]
-        lines.append(f"**{r['name']}**")
-        lines.append("")
-        lines += [f"- {show(f['value'])}: `{cell(k)}`: {cell(f['detail'])}" for k, f in top]
-        lines.append("")
-    return "\n".join(lines)
-
-
-def inbox_line(results, logfile):
-    broken = [r["name"] for r in results if r["error"]]
-    new = {r["name"]: len(r["summary"]["new"]) for r in results if not r["error"] and r["summary"]["new"]}
-    if not broken and not new:
-        return None
-    still = sum(len(r["state"]["open"]) for r in results if not r["error"])
-    parts = []
-    if broken:
-        parts.append("BROKE: " + ", ".join(broken))
-    if new:
-        parts.append(f"{sum(new.values())} new tonight (" + ", ".join(f"{k} {v}" for k, v in new.items()) + ")")
-    return f"Smoke alarm: {'; '.join(parts)}; {still} still open. Report: {tilde(logfile)}"
 
 
 def prune(directory):
