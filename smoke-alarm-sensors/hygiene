@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""hygiene: smoke-alarm sensor. Duplicate files, dead symlinks and orphan scripts or docs.
+
+  hygiene REPO...
+
+Tracked files only. Three checks, each a JSON line per finding:
+  dup:<blob>       identical tracked files within or across repos (value = copies). Skips files under
+                   MIN_BYTES, LICENSE-style files, SVG and binary assets, and anything size.budgets skips.
+  symlink:<path>   a tracked symlink whose target is missing (value 1). Found by path_drift_audit.py.
+  orphan:<path>    a script or doc in an agent-system repo (~/scripts, ~/dev/agent-skills,
+                   ~/dev/project-manager, ~/.dotfiles) whose name no other tracked file in scope
+                   mentions (value 1). Entry points found by convention (SKILL.md, README, tests,
+                   hook rules, research notes, dated records) are not candidates.
+Exit 2 when a repo or a helper fails.
+"""
+import collections
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+HOME = os.path.expanduser("~")
+MIN_BYTES = 512
+MAX_CORPUS_BYTES = 1_000_000
+SHOWN = 6
+NOT_DUPES = re.compile(r"^(LICENSE|LICENCE|COPYING|NOTICE)(\..*)?$|^\.gitkeep$|^\.keep$", re.I)
+AGENT_REPOS = [os.path.join(HOME, "scripts"), os.path.join(HOME, "dev", "agent-skills"),
+               os.path.join(HOME, "dev", "project-manager"), os.path.join(HOME, ".dotfiles")]
+SCRIPT_EXT = (".sh", ".py", ".zsh", ".bash")
+CONVENTION_NAMES = {"README.md", "AGENTS.md", "CLAUDE.md", "SKILL.md", "TEMPLATE.md", "CHANGELOG.md",
+                    "LICENSE.md", "__init__.py", "conftest.py", "setup.py", "test.sh", "run-all.sh"}
+CONVENTION_PATHS = re.compile(
+    r"(^|/)(tests?|__tests__|archive|journal|inbox|handoffs|research|hooks/rules|\.githooks|\.git-hooks)/"  # by folder
+    r"|\d{4}-\d{2}-\d{2}[^/]*$"  # dated records
+    r"|(^|/)(test_[^/]*|[^/]*[_-]test\.[a-z]+)$")
+TOKEN = re.compile(r"\.?[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+
+
+def die(message):
+    print(f"hygiene: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def load_size():
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader("smoke_size", os.path.join(HERE, "size"))
+    spec = importlib.util.spec_from_loader("smoke_size", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def emit(key, path, value, detail):
+    print(json.dumps({"sensor": "hygiene", "key": key, "file": path, "value": value, "detail": detail}))
+
+
+def read(path, limit=None):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(limit) if limit else handle.read()
+    except (FileNotFoundError, IsADirectoryError):
+        return None
+
+
+def blob_sizes(repo, shas):
+    out = subprocess.run(["git", "-C", repo, "cat-file", "--batch-check=%(objectname) %(objectsize)"],
+                         input="\n".join(shas) + "\n", capture_output=True, text=True)
+    if out.returncode:
+        die(f"git cat-file failed in {repo}: {out.stderr.strip()}")
+    sizes = {}
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].isdigit():
+            sizes[parts[0]] = int(parts[1])
+    return sizes
+
+
+def duplicates(size, rules, files):
+    groups = collections.defaultdict(list)
+    for repo, mode, sha, rel in files:
+        if mode not in ("100644", "100755") or NOT_DUPES.match(os.path.basename(rel)) or rel.endswith(".svg"):
+            continue
+        match = size.rule_for(rules, rel, mode == "100755")
+        if match and match[1] is None:
+            continue
+        groups[sha].append((repo, rel))
+    groups = {sha: members for sha, members in groups.items() if len(members) > 1}
+    by_repo = collections.defaultdict(list)
+    for sha, members in groups.items():
+        by_repo[members[0][0]].append(sha)
+    sizes = {}
+    for repo, shas in by_repo.items():
+        sizes.update(blob_sizes(repo, shas))
+    for sha, members in sorted(groups.items()):
+        if sizes.get(sha, 0) < MIN_BYTES:
+            continue
+        head = read(os.path.join(*members[0]), 8192)
+        if head is None or b"\0" in head:
+            continue
+        paths = sorted(size.tilde(os.path.join(repo, rel)) for repo, rel in members)
+        shown = ", ".join(paths[:SHOWN]) + (f" (+{len(paths) - SHOWN} more)" if len(paths) > SHOWN else "")
+        emit(f"dup:{sha[:12]}", paths[0], len(paths), f"{len(paths)} identical copies, {sizes[sha]} bytes: {shown}")
+
+
+def dead_symlinks(size, repos, files):
+    links = {os.path.join(os.path.realpath(repo), rel) for repo, mode, _sha, rel in files if mode == "120000"}
+    if not links:
+        return
+    audit = os.path.join(os.path.dirname(HERE), "path_drift_audit.py")
+    args = [sys.executable, audit, "--json", "--symlinks-only", "--json-findings-limit", "10000"]
+    for repo in repos:
+        args += ["--root", repo]
+    out = subprocess.run(args, capture_output=True, text=True)
+    try:
+        data = json.loads(out.stdout)
+    except json.JSONDecodeError:
+        die(f"path_drift_audit.py gave no JSON (exit {out.returncode}): {out.stderr.strip()[-300:]}")
+    if data["findings_omitted"]:
+        die(f"path_drift_audit.py omitted {data['findings_omitted']} findings")
+    for finding in data["findings"]:
+        path = finding["path"]
+        if not finding["kind"].startswith("dead_symlink") or path not in links:
+            continue
+        where = size.tilde(path)
+        emit(f"symlink:{where}", where, 1, f"dead symlink -> {os.readlink(path)}")
+
+
+def orphans(size, repos, files):
+    agent = {os.path.realpath(p) for p in AGENT_REPOS}
+    candidates = []
+    for repo, mode, _sha, rel in files:
+        if os.path.realpath(repo) not in agent or mode not in ("100644", "100755"):
+            continue
+        name = os.path.basename(rel)
+        if name in CONVENTION_NAMES or CONVENTION_PATHS.search(rel):
+            continue
+        script = mode == "100755" or name.endswith(SCRIPT_EXT)
+        if script or name.endswith(".md"):
+            candidates.append((repo, rel, "script" if script else "doc"))
+    wanted = collections.defaultdict(list)
+    for repo, rel, kind in candidates:
+        name = os.path.basename(rel)
+        stem = os.path.splitext(name)[0]
+        for variant in {name, stem} if len(stem) >= 4 else {name}:
+            wanted[variant].append((repo, rel))
+    mentioned = collections.defaultdict(set)  # name -> files (up to 2) that mention it
+    for repo, mode, _sha, rel in files:
+        if mode not in ("100644", "100755"):
+            continue
+        data = read(os.path.join(repo, rel), MAX_CORPUS_BYTES)
+        if not data or b"\0" in data[:8192]:
+            continue
+        for token in set(TOKEN.findall(data.decode("utf-8", errors="replace"))):
+            for t in {token, token.rstrip(".-"), token.lstrip("."), token.strip(".-")}:
+                if t in wanted and len(mentioned[t]) < 2:
+                    mentioned[t].add((repo, rel))
+    for repo, rel, kind in candidates:
+        name = os.path.basename(rel)
+        stem = os.path.splitext(name)[0]
+        variants = {name, stem} if len(stem) >= 4 else {name}
+        if any(mentioned[v] - {(repo, rel)} for v in variants):
+            continue
+        where = size.tilde(os.path.join(repo, rel))
+        emit(f"orphan:{where}", where, 1, f"{kind} that no other tracked file names")
+
+
+def main(repos):
+    if not repos:
+        die("usage: hygiene REPO...")
+    size = load_size()
+    rules = size.load_rules()
+    files = []
+    for repo in repos:
+        if not os.path.isdir(repo):
+            die(f"{repo} is not a directory")
+        files += [(repo, *entry) for entry in size.tracked(repo)]
+    duplicates(size, rules, files)
+    dead_symlinks(size, repos, files)
+    orphans(size, repos, files)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

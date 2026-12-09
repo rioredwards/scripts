@@ -1,0 +1,90 @@
+# Line budgets for the smoke-alarm `size` sensor: how long a tracked file may get before the
+# nightly report lists it for review. Edit freely; the next run uses the new numbers.
+#
+# One rule per line: PATTERN  BUDGET   (BUDGET is a line count, or "skip" = never checked)
+# The first matching rule wins, so specific rules go above general ones.
+# A pattern without "/" matches the file name. A pattern with "/" matches "/" + the path inside
+# the repo, so */tests/* also matches a top-level tests/ folder (* crosses "/").
+# (executable) matches a file with no extension that git tracks as executable.
+# Files no rule matches are not checked. The hygiene sensor's duplicate check honors the skips too.
+
+# --- never checked: lockfiles, generated, vendored, minified, snapshots, fixtures, data, archives
+*.lock                  skip
+package-lock.json       skip
+pnpm-lock.yaml          skip
+*/node_modules/*        skip
+*/vendor/*              skip
+*/dist/*                skip
+*/build/*               skip
+*/.next/*               skip
+*/generated/*           skip
+*.generated.*           skip
+*.gen.*                 skip
+*.d.ts                  skip
+*.min.*                 skip
+*.map                   skip
+*.snap                  skip
+*/__snapshots__/*       skip
+*/fixtures/*            skip
+*.json                  skip
+*/archive/*             skip
+*/raw/*                 skip
+CHANGELOG.md            skip
+.p10k.zsh               skip
+*.jsonl                 skip
+
+# --- agent instructions
+SKILL.md                300
+AGENTS.md               200
+CLAUDE.md               200
+
+# --- tests
+*/tests/*               600
+*/test/*                600
+*/__tests__/*           600
+*Tests/*                600
+*.test.*                600
+*.spec.*                600
+test_*.py               600
+*_test.py               600
+*_test.go               600
+*-test.sh               600
+
+# --- docs
+*.md                    400
+*.mdx                   400
+
+# --- scripts
+*.sh                    300
+*.bash                  300
+*.zsh                   300
+*.py                    300
+(executable)            300
+
+# --- source code
+*.js                    400
+*.jsx                   400
+*.ts                    400
+*.tsx                   400
+*.mjs                   400
+*.cjs                   400
+*.swift                 400
+*.go                    400
+*.rs                    400
+*.rb                    400
+*.java                  400
+*.kt                    400
+*.c                     400
+*.h                     400
+*.m                     400
+*.cpp                   400
+*.vue                   400
+*.svelte                400
+*.astro                 400
+*.css                   400
+*.scss                  400
+*.html                  400
+
+# --- config
+*.yml                   400
+*.yaml                  400

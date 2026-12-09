@@ -132,3 +132,4 @@ claude | [20s] claude --version
 clipboard-snippets | syntax
 security-alerts | syntax
 pm-feed-fresh | python3 "$HOME/dev/project-manager/scripts/pm_feed_fresh.py"
+smoke-alarm | smoke-alarm --help
