@@ -10,6 +10,7 @@
 # --help, --version, a read-only list. Read the tool's source first: some treat unknown args as
 # input (send-to-claude would send "--help" as a message). If unsure, use syntax or skip.
 # ~/tools/*/test.sh and tests/run-all.sh run automatically; hooks/ is covered by run-all.sh.
+# ~/dev repo test suites are lines here too (see the test-suites section); a failure shows as a broken tool.
 
 # --- ~/scripts: real start-up checks
 agent-audio | agent-audio status
@@ -108,6 +109,17 @@ tmux-start.sh | syntax
 car-search | skip: covered by ~/tools/car-search/test.sh
 content-pipeline | skip: covered by ~/tools/content-pipeline/test.sh
 web-research | skip: covered by ~/tools/web-research/test.sh
+
+# --- test suites of ~/dev repos (offline unit tests only: no network, dev server, browser or secrets; each runs well under 30s)
+# A repo joins by adding a line here; node repos need node_modules already installed.
+agent-skills-grumbo-tests | [120s] sh -c 'cd "$HOME/dev/agent-skills/plugins/utils/skills/grumbo/tests" && for t in *.sh; do bash "$t" || exit 1; done'
+agent-skills-gather-tests | sh -c 'cd "$HOME/dev/agent-skills/plugins/utils/scripts/tests" && python3 test_gather_context.py'
+project-manager-tests | [120s] "$HOME/dev/project-manager/scripts/test.sh"
+agent-router-tests | sh -c 'cd "$HOME/dev/agent-router" && pnpm test:unit'
+my-controls-tests | sh -c 'cd "$HOME/dev/my-controls" && pnpm test'
+rio-raycast-toolbox-tests | sh -c 'cd "$HOME/dev/rio-raycast-toolbox" && npm test'
+dream-frame-tests | sh -c 'cd "$HOME/dev/dream-frame" && node --test server/*.test.ts'
+pi-site-tests | sh -c 'cd "$HOME/dev/pi-site" && npm run test:image-security'
 
 # --- CLIs named in the global instructions (not in ~/scripts)
 agent-sessions | "$HOME/dev/agent-sessions/bin/agent-sessions" --help

@@ -7,7 +7,7 @@
                         Exits 0 once the report is written (the report IS the alert). A crash exits
                         non-zero, and the launchd check flags that job on the next run.
 
-Checks: (1) every line of tool-inventory, (2) ~/tools/*/test.sh and tests/run-all.sh, (3) executables
+Checks: (1) every line of tool-inventory (including the ~/dev repos' offline test suites), (2) ~/tools/*/test.sh and tests/run-all.sh, (3) executables
 missing from the inventory, (4) com.rio* launchd jobs with a nonzero last exit, or installed but not loaded and not disabled, (5) enabled Claude
 Desktop scheduled tasks that missed their latest cron slot or whose latest run recorded an error.
 Each check has a timeout (60s default); a hang counts as broken. Full log: ~/Library/Logs/tool-check/DATE.log.
