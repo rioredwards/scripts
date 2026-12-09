@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""fresh-eyes-pick: draw tonight's random target and optional lens for the fresh-eyes nightly review.
+
+  fresh-eyes-pick            # tonight's pick as JSON; recorded in history (a same-date rerun reprints it)
+  fresh-eyes-pick --new      # draw another target tonight (the high dial's second look)
+  fresh-eyes-pick --dry-run  # draw without recording
+
+Open world, three equal buckets so no one source dominates:
+  system  one entry of the system catalog (a kind is drawn first, then an entry of it)
+  repo    one primary checkout from smoke-alarm's repo discovery (Straightaway: straightaway-next only)
+  machine one corner of the Mac (Downloads, processes, worktrees, launchd, menu bar, ...)
+Targets picked in the last HISTORY_MAX draws are skipped; when a bucket has nothing fresh, its least
+recently drawn target is reused. The lens is an optional angle, sometimes "invent your own".
+
+State: ~/.local/state/fresh-eyes/history.json (newest HISTORY_MAX draws). Prompt: agent-skills
+automations/fresh-eyes.md. Env overrides (tests): FRESH_EYES_STATE, FRESH_EYES_CATALOG, FRESH_EYES_REPOS
+(newline-separated), FRESH_EYES_DATE, FRESH_EYES_SEED.
+"""
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import random
+import sys
+
+HOME = os.path.expanduser("~")
+HERE = os.path.dirname(os.path.realpath(__file__))
+HISTORY_MAX = 60
+RECENT_LENSES = 4
+INVENT = "Invent your own lens for this target, and name it in your report."
+
+MACHINE = {
+    "~/Downloads": "What piled up, what is stale, what should live somewhere else or be gone?",
+    "menu bar and login items": "What starts at login or sits in the menu bar, and does each still earn its place?",
+    "running processes": "CPU and RAM hogs, leftover servers, orphaned agent or test processes (ps, top -l 1).",
+    "git worktrees across ~/dev": "Stale or abandoned worktrees, detached heads, branches nobody will land (git worktree list).",
+    "launchd jobs": "~/Library/LaunchAgents and launchctl list: failing, duplicate, orphaned or unexplained jobs.",
+    "pm2 processes": "pm2 jlist: what runs, restarts, leaks memory, or no longer has a purpose.",
+    "~/.local/state": "Agent state files: unbounded growth, stale state, files nothing reads.",
+    "~/Library/Logs": "Agent and job logs: unbounded logs, repeated errors nobody sees.",
+    "dead symlinks and stale paths under ~": "Broken stow links, paths to renamed or deleted things, in ~/.claude, ~/.codex, ~/.agents, ~/scripts.",
+    "~/.codex": "Codex config, automations, skills, hooks: what is stale, paused forever, or out of sync with Claude's side.",
+    "~/.claude": "Claude settings, hooks, plugins, scheduled tasks: what is stale, duplicated or never used.",
+    "disk usage under ~": "The biggest folders and caches: what is waste, what is valuable and unprotected.",
+    "the live straightaway-next app": "Does what staff use actually work? Look only: public pages, CI, existing error watch output. Never log in, change data or touch production config.",
+    "open GitHub issues across Rio's repos": "gh search issues --owner rioredwards --state open: rotting, duplicate, or unreadable issues.",
+    "the PM inbox and Rio's Day": "~/dev/project-manager/inbox and dashboard: what reaches Rio, what is noise, what never reaches him.",
+    "every scheduled job": "Codex automations, Claude scheduled tasks, launchd, pm2: forgotten, failing, overlapping or redundant routines.",
+}
+
+LENSES = [
+    "Does it actually work? Run it, its check or its dry-run for real, read-only.",
+    "Forgotten: is it still used, called or scheduled? Who would notice if it vanished?",
+    "Discoverable: would a fresh agent find this context or tool at the moment it needs it?",
+    "Overly specific: rules or code written for one incident that now misfire, bloat or contradict.",
+    "Stale references: dead links, dead symlinks, paths and names that point at nothing.",
+    "Dangerous: could it destroy data, leak a secret, spend money or touch production without asking?",
+    "Performance: what is slow or wastes CPU, RAM, disk or tokens?",
+    "Agreeable agents and Rio's biases: where did agents go along with Rio instead of telling him he was wrong?",
+    "Duplication: two things doing one job, or copies drifting apart.",
+    "Sprawl: what grew without a bound or a reason?",
+    "Silent failure: what fails quietly, swallows errors, or reports success it did not earn?",
+]
+
+
+def die(message):
+    print(f"fresh-eyes-pick: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def tilde(path):
+    return "~" + path[len(HOME):] if path.startswith(HOME + os.sep) else path
+
+
+def repos():
+    listed = os.environ.get("FRESH_EYES_REPOS")
+    if listed is not None:
+        return [r for r in listed.splitlines() if r.strip()]
+    loader = importlib.machinery.SourceFileLoader("smoke_alarm_mod", os.path.join(HERE, "smoke-alarm"))
+    spec = importlib.util.spec_from_loader("smoke_alarm_mod", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    kept, _skipped = module.discover()
+    return kept
+
+
+def pool():
+    """{bucket: [target]}; a target is {bucket, name, where, hint} and its key is bucket:name."""
+    path = os.environ.get("FRESH_EYES_CATALOG") or os.path.join(HOME, ".local/state/system-catalog/catalog.json")
+    try:
+        entries = json.load(open(path))["entries"]
+    except (OSError, ValueError, KeyError) as error:
+        die(f"cannot read the system catalog {path}: {error}")
+    system = [{"bucket": "system", "kind": e["kind"], "name": e["name"], "where": e.get("where", ""),
+               "hint": e.get("goal") or e.get("trigger", "")} for e in entries]
+    repo = [{"bucket": "repo", "name": os.path.basename(r), "where": tilde(r), "hint": "A whole repo: code, docs, agent files, tests, git state."}
+            for r in repos()]
+    machine = [{"bucket": "machine", "name": name, "where": name, "hint": hint} for name, hint in MACHINE.items()]
+    if not system or not repo:
+        die("empty pool: the catalog or repo discovery returned nothing")
+    return {"system": system, "repo": repo, "machine": machine}
+
+
+def key(target):
+    return f"{target['bucket']}:{target['name']}"
+
+
+def draw(rng, buckets, history):
+    last_seen = {h["key"]: i for i, h in enumerate(history)}
+    bucket = rng.choice(sorted(buckets))
+    candidates = buckets[bucket]
+    if bucket == "system":
+        kind = rng.choice(sorted({t["kind"] for t in candidates}))
+        candidates = [t for t in candidates if t["kind"] == kind]
+    fresh = [t for t in candidates if key(t) not in last_seen]
+    if fresh:
+        return rng.choice(fresh)
+    return min(candidates, key=lambda t: last_seen[key(t)])
+
+
+def lens(rng, history):
+    if rng.random() < 0.25:
+        return INVENT
+    recent = {h["lens"] for h in history[-RECENT_LENSES:]}
+    return rng.choice([l for l in LENSES if l not in recent] or LENSES)
+
+
+def main(argv):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    unknown = [a for a in argv if a not in ("--new", "--dry-run")]
+    if unknown:
+        die(f"unknown argument {unknown[0]} (see --help)")
+    state = os.environ.get("FRESH_EYES_STATE") or os.path.join(HOME, ".local/state/fresh-eyes")
+    history_path = os.path.join(state, "history.json")
+    history = json.load(open(history_path)) if os.path.exists(history_path) else []
+    today = os.environ.get("FRESH_EYES_DATE") or datetime.date.today().isoformat()
+    if "--new" not in argv and history and history[-1]["date"] == today:
+        print(json.dumps(history[-1], indent=1))
+        return 0
+    seed = os.environ.get("FRESH_EYES_SEED")
+    rng = random.Random(seed) if seed else random.SystemRandom()
+    target = draw(rng, pool(), history)
+    pick = {"date": today, "key": key(target), "target": target, "lens": lens(rng, history)}
+    if "--dry-run" not in argv:
+        os.makedirs(state, exist_ok=True)
+        tmp = history_path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump((history + [pick])[-HISTORY_MAX:], f, indent=1)
+        os.replace(tmp, history_path)
+    print(json.dumps(pick, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -32,6 +32,7 @@ dev-scan | dev-scan --help
 dev-sweep | dev-sweep --help
 dev-sweep-all | dev-sweep-all --help
 dev-up | dev-up --help
+fresh-eyes-pick | fresh-eyes-pick --help
 grok-stt | grok-stt --help
 grok-tts | grok-tts -h
 grumbo-gate | grumbo-gate --help >/dev/null
