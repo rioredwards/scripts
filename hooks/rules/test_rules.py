@@ -81,6 +81,8 @@ class RulesTests(unittest.TestCase):
             ("Write", {"file_path": "/repo/notes.md", "content": "see /Users/x/.local/state/grumbo-cases/hidden"}),
             ("Read", {"file_path": "/Users/x/dev/agent-skills/plugins/utils/skills/grumbo/scripts/grumbo-cases"}),
             ("Grep", {"pattern": "grumbo-cases/hidden", "path": "/Users/x/dev/agent-skills"}),
+            ("Bash", {"command": "grep -c openclaw ~/.dotfiles/state/*/versions.txt"}),
+            ("Glob", {"pattern": "/Users/x/.dotfiles/state/*/versions.txt"}),
         )
         for tool, inp in allowed:
             with self.subTest(allowed=inp):
