@@ -182,6 +182,7 @@ make_db(RUNS, [("a-hb", 0.5)])
 for path in (STATE_DB, CODEX_DB):  # as Codex leaves them when closed: write-ahead-log mode, no -wal or -shm file
     c = sqlite3.connect(path); c.execute("PRAGMA journal_mode=WAL"); c.commit(); c.close()
 check(not os.path.exists(STATE_DB + "-wal") and (r := run()).returncode == 0, "closed write-ahead-log databases still read: " + r.stderr)
+first = open(OUT).read()  # that successful run rewrote the file (new generatedAt); the failures below must keep this one
 make_db(RUNS, [("a-hb", 0.5)])
 hold = STATE_DB + ".held"
 os.rename(STATE_DB, hold)
