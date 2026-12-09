@@ -130,7 +130,7 @@ set_key() {
     read -rs "value?Value for $env_name (not echoed): "
     print -u2
   else
-    IFS= read -r value || value=""
+    IFS= read -r value || true  # keep a final line with no trailing newline
   fi
   [[ -n "$value" ]] || die "empty value, refusing to store $env_name"
 

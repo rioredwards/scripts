@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""hourly-checks: a free hourly gate for agent maintenance jobs.
+
+Each check is plain code that looks for work without calling a model. Only when a
+check finds work does it call that job's T3 webhook task, which starts an agent.
+An hour with no work costs no tokens.
+
+Runs from launchd (com.rioredwards.hourly-checks) on the Mac Mini.
+
+Checks:
+  titles  Threads that grew by TITLE_GROWTH items since their last title get
+          their title regenerated (T3 task "Refresh thread titles").
+
+Usage:
+  hourly-checks            run every check, call webhooks for work found
+  hourly-checks --dry-run  print the work found, call nothing, save nothing
+  hourly-checks --seed     record current thread sizes as the baseline, call nothing
+
+Adding a check: write a function that returns a list of work items, add it to
+CHECKS with its webhook's keyfor name.
+"""
+
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+STATE_DIR = Path.home() / ".local/state/hourly-checks"
+T3_DB = Path.home() / ".t3/userdata/statev2.sqlite"
+
+TITLE_TASK = "Refresh thread titles"  # the webhook task's own run thread
+TITLE_GROWTH = 10  # new thread items since the last title before a retitle
+TITLE_BATCH_MAX = 20  # threads per webhook call
+ACTIVE = {"preparing", "queued", "starting", "running", "waiting"}
+
+
+def log(msg: str) -> None:
+    print(f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {msg}", flush=True)
+
+
+def t3_projects() -> list[str]:
+    # The T3 CLI has no project list, so read ids from its state DB, read-only.
+    con = sqlite3.connect(f"file:{T3_DB}?mode=ro", uri=True)
+    try:
+        rows = con.execute(
+            "select project_id from projection_projects"
+            " where deleted_at is null and archived_at is null"
+        ).fetchall()
+    finally:
+        con.close()
+    return [r[0] for r in rows]
+
+
+def t3_threads(project_id: str) -> list[dict]:
+    out = subprocess.run(
+        ["t3", "thread", "list", "--project", project_id, "--json"],
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    return json.loads(out.stdout)
+
+
+def load_state(name: str) -> dict | None:
+    path = STATE_DIR / f"{name}.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def save_state(name: str, state: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_DIR / f"{name}.json.tmp"
+    tmp.write_text(json.dumps(state, indent=1, sort_keys=True))
+    tmp.replace(STATE_DIR / f"{name}.json")
+
+
+def call_webhook(key_name: str, body: dict) -> None:
+    url = subprocess.run(
+        ["keyfor", key_name], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), method="POST",
+        headers={"content-type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        if not 200 <= resp.status < 300:
+            raise RuntimeError(f"webhook {key_name} returned {resp.status}")
+
+
+def check_titles(mode: str) -> None:
+    """Retitle idle top-level threads that grew since their last title."""
+    state = load_state("titles")
+    threads = [t for p in t3_projects() for t in t3_threads(p)]
+    sizes = {t["threadId"]: t["itemCount"] for t in threads}
+
+    if mode == "seed" or state is None:
+        if mode != "dry-run":
+            save_state("titles", sizes)
+        log(f"titles: seeded baseline for {len(sizes)} threads")
+        return
+
+    due = [
+        t["threadId"] for t in threads
+        if t["parentThreadId"] is None
+        and t["title"] != TITLE_TASK
+        and t["status"] not in ACTIVE
+        and t["itemCount"] - state.get(t["threadId"], 0) >= TITLE_GROWTH
+    ][:TITLE_BATCH_MAX]
+
+    if not due:
+        log("titles: nothing due")
+        return
+    log(f"titles: {len(due)} due: {' '.join(due)}")
+    if mode == "dry-run":
+        return
+
+    # T3 webhook runs don't see the request body, so the agent reads this file.
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (STATE_DIR / "titles-due.json").write_text(json.dumps({"threadIds": due}))
+    call_webhook("T3_TITLES_WEBHOOK_URL", {})
+    # Keep only threads that still exist so the file stays bounded.
+    new_state = {tid: state[tid] for tid in sizes if tid in state}
+    new_state.update({tid: sizes[tid] for tid in due})
+    save_state("titles", new_state)
+
+
+CHECKS = {"titles": check_titles}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--seed", action="store_true")
+    args = ap.parse_args()
+    mode = "dry-run" if args.dry_run else "seed" if args.seed else "run"
+
+    failed = []
+    for name, check in CHECKS.items():
+        try:
+            check(mode)
+        except Exception as exc:  # one broken check must not hide the others
+            log(f"{name}: FAILED: {exc!r}")
+            failed.append(name)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
