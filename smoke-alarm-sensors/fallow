@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Smoke-alarm sensor: fallow findings (dead code, dupes, health, cycles) for JS/TS repos.
+
+Usage: fallow REPO_PATH...   Prints JSON lines {"sensor","key","file","value","detail"}.
+Exit non-zero only when the sensor itself is broken (e.g. npx missing).
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+VERSION = "3.55.0"
+TIMEOUT = int(os.environ.get("FALLOW_SENSOR_TIMEOUT", "300"))
+JS_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+SYMBOL_FIELDS = ("export_name", "package_name", "binary_name", "name", "member_name", "specifier", "source")
+
+
+def emit(key, file, value, detail):
+    print(json.dumps({"sensor": "fallow", "key": key, "file": file, "value": value, "detail": detail}), flush=True)
+
+
+def has_js_sources(repo):
+    if not os.path.isfile(os.path.join(repo, "package.json")):
+        return False
+    r = subprocess.run(["git", "-C", repo, "ls-files", "-z"], capture_output=True, text=True)
+    files = r.stdout.split("\0") if r.returncode == 0 else []
+    return any(f.endswith(JS_EXT) for f in files)
+
+
+def item_file(it):
+    if it.get("path"):
+        return it["path"]
+    for k in ("locations", "used_in", "instances"):
+        v = it.get(k)
+        if v and isinstance(v[0], dict) and v[0].get("path"):
+            return v[0]["path"]
+    for k in ("files", "cycle"):
+        v = it.get(k)
+        if v and isinstance(v[0], str):
+            return sorted(v)[0]
+    return ""
+
+
+def item_symbol(it):
+    for f in SYMBOL_FIELDS:
+        if it.get(f):
+            return str(it[f])
+    if it.get("finding_id"):
+        return it["finding_id"]
+    return hashlib.sha1(json.dumps(it, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def report(repo, data):
+    name = os.path.basename(os.path.abspath(repo))
+    for cat, items in data.get("check", {}).items():
+        if not isinstance(items, list):
+            continue
+        for it in items:
+            f = item_file(it)
+            sym = item_symbol(it)
+            emit(f"{name}:{cat}:{f}:{sym}", f, 1, f"{cat} {sym}")
+    for it in data.get("health", {}).get("findings", []):
+        f = it.get("path", "")
+        emit(f"{name}:health:{f}:{it.get('name', '')}:{it.get('exceeded', '')}", f, it.get("cyclomatic", 1),
+             f"{it.get('name')} exceeded {it.get('exceeded')} (cyclomatic {it.get('cyclomatic')}, cognitive {it.get('cognitive')})")
+    for g in data.get("dupes", {}).get("clone_groups", []):
+        paths = sorted({i.get("path", "") for i in g.get("instances", [])})
+        sig = g.get("finding_id") or hashlib.sha1("|".join(paths).encode()).hexdigest()[:12]
+        emit(f"{name}:dupes:{paths[0] if paths else ''}:{sig}", paths[0] if paths else "",
+             g.get("line_count", g.get("lines", 1)), f"clone across {', '.join(paths)}")
+
+
+def main():
+    repos = sys.argv[1:]
+    if not repos:
+        print("usage: fallow REPO_PATH...", file=sys.stderr)
+        return 2
+    if not shutil.which("npx"):
+        print("fallow sensor: npx not found", file=sys.stderr)
+        return 1
+    for repo in repos:
+        if not has_js_sources(repo):
+            continue
+        name = os.path.basename(os.path.abspath(repo))
+        try:
+            r = subprocess.run(["npx", "-y", f"fallow@{VERSION}", "--format", "json"], cwd=repo,
+                               capture_output=True, text=True, timeout=TIMEOUT)
+            if not r.stdout.strip():
+                raise RuntimeError(f"exit {r.returncode}: {r.stderr.strip()[:300]}")
+            data = json.loads(r.stdout)
+        except subprocess.TimeoutExpired:
+            emit(f"{name}:sensor-error", "", 1, f"fallow timed out after {TIMEOUT}s")
+            continue
+        except Exception as e:
+            emit(f"{name}:sensor-error", "", 1, f"fallow failed: {e}")
+            continue
+        report(repo, data)
+    return 0
+
+
+sys.exit(main())

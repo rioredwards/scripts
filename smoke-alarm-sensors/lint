@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Smoke-alarm sensor: shellcheck (warning+) on tracked bash/sh scripts, ruff on tracked Python.
+
+Usage: lint REPO_PATH...   Prints JSON lines {"sensor","key","file","value","detail"}.
+Key = repo:file:rule, value = count. Exit non-zero only when the sensor itself is broken.
+"""
+import collections
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+
+def emit(key, file, value, detail):
+    print(json.dumps({"sensor": "lint", "key": key, "file": file, "value": value, "detail": detail}), flush=True)
+
+
+def tracked(repo):
+    r = subprocess.run(["git", "-C", repo, "ls-files", "-z"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"git ls-files failed in {repo}: {r.stderr.strip()}")
+    return [f for f in r.stdout.split("\0") if f and os.path.isfile(os.path.join(repo, f))]
+
+
+def is_shell(repo, f):
+    if f.endswith(".sh"):
+        return True
+    try:
+        with open(os.path.join(repo, f), "rb") as fh:
+            first = fh.readline(200).decode("utf-8", "ignore").strip()
+    except OSError:
+        return False
+    if not first.startswith("#!"):
+        return False
+    words = first[2:].replace("env -S", "env").split()
+    prog = os.path.basename(words[0]) if words else ""
+    if prog == "env" and len(words) > 1:
+        prog = words[1]
+    return prog in ("sh", "bash", "dash", "ksh")
+
+
+def run_shellcheck(repo, name, files):
+    for i in range(0, len(files), 100):
+        r = subprocess.run(["shellcheck", "-S", "warning", "-f", "json1", "-x", *files[i:i + 100]],
+                           cwd=repo, capture_output=True, text=True)
+        if r.returncode not in (0, 1):
+            raise RuntimeError(f"shellcheck exit {r.returncode}: {r.stderr.strip()[:300]}")
+        counts = collections.Counter(c["file"] + "\0" + f"SC{c['code']}" for c in json.loads(r.stdout or '{"comments":[]}')["comments"])
+        for k, n in sorted(counts.items()):
+            f, rule = k.split("\0")
+            emit(f"{name}:{f}:{rule}", f, n, f"shellcheck {rule} x{n}")
+
+
+def run_ruff(repo, name, files):
+    for i in range(0, len(files), 200):
+        r = subprocess.run(["ruff", "check", "--output-format", "json", "--no-cache", *files[i:i + 200]],
+                           cwd=repo, capture_output=True, text=True)
+        if r.returncode not in (0, 1):
+            raise RuntimeError(f"ruff exit {r.returncode}: {r.stderr.strip()[:300]}")
+        counts = collections.Counter()
+        for d in json.loads(r.stdout or "[]"):
+            rel = os.path.relpath(d["filename"], os.path.realpath(repo))
+            counts[(rel, d.get("code") or "syntax-error")] += 1
+        for (f, rule), n in sorted(counts.items()):
+            emit(f"{name}:{f}:{rule}", f, n, f"ruff {rule} x{n}")
+
+
+def main():
+    repos = sys.argv[1:]
+    if not repos:
+        print("usage: lint REPO_PATH...", file=sys.stderr)
+        return 2
+    for tool in ("shellcheck", "ruff"):
+        if not shutil.which(tool):
+            print(f"lint sensor: {tool} not found", file=sys.stderr)
+            return 1
+    for repo in repos:
+        name = os.path.basename(os.path.abspath(repo))
+        files = tracked(repo)
+        sh = [f for f in files if is_shell(repo, f)]
+        py = [f for f in files if f.endswith(".py")]
+        if sh:
+            run_shellcheck(repo, name, sh)
+        if py:
+            run_ruff(repo, name, py)
+    return 0
+
+
+try:
+    sys.exit(main())
+except Exception as e:
+    print(f"lint sensor: {e}", file=sys.stderr)
+    sys.exit(1)
