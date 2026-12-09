@@ -17,8 +17,15 @@ JS_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 SYMBOL_FIELDS = ("export_name", "package_name", "binary_name", "name", "member_name", "specifier", "source")
 
 
+FOUND = {}
+
+
 def emit(key, file, value, detail):
-    print(json.dumps({"sensor": "fallow", "key": key, "file": file, "value": value, "detail": detail}), flush=True)
+    # Same-named symbols in one file share a key; sum them so keys stay unique and line-free.
+    if key in FOUND:
+        FOUND[key]["value"] += value
+    else:
+        FOUND[key] = {"sensor": "fallow", "key": key, "file": file, "value": value, "detail": detail}
 
 
 def has_js_sources(repo):
@@ -99,6 +106,8 @@ def main():
             emit(f"{name}:sensor-error", "", 1, f"fallow failed: {e}")
             continue
         report(repo, data)
+    for f in FOUND.values():
+        print(json.dumps(f))
     return 0
 
 
