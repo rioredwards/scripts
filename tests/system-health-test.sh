@@ -77,6 +77,19 @@ rm "$tmp/inbox.out"
 echo "2026-12-02T11:00:00Z" > "$tmp/state/hook-noise.last"  # 8 days ago: due again
 "$root/system-health" >/dev/null || fail "due run exits 0"
 [ -s "$tmp/inbox.out" ] || fail "due again after 7 days"
+# compaction boundaries: 3 fires split by compactions is normal, not a repeat
+python3 - "$tmp" <<'PY'
+import json, sys
+tmp = sys.argv[1]
+out = [json.dumps({"ts": "2026-11-05T00:00:00Z", "hook": "x", "session": "o"})]
+for i in range(3):
+    out += [json.dumps({"ts": t, "hook": "rules/run.sh", "session": f"c{i}", "agent": "main", "rule": "rep", "decision": "allow", "nudged": True}) for t in ("2026-12-08T10:00:00Z", "2026-12-08T12:00:00Z", "2026-12-08T14:00:00Z")]
+    out += [json.dumps({"ts": t, "hook": "compact-reanchor.sh", "session": f"c{i}"}) for t in ("2026-12-08T11:00:00Z", "2026-12-08T13:00:00Z")]
+open(tmp + "/hooklog/hooks.jsonl", "w").write("\n".join(out) + "\n")
+PY
+rm -f "$tmp/inbox.out" "$tmp/state/hook-noise.last"
+"$root/system-health" >/dev/null || fail "compaction run exits 0"
+grep -q "repeating" "$tmp/inbox.out" 2>/dev/null && fail "compaction-split fires must not count as repeats: $(cat "$tmp/inbox.out")"
 # quiet log: nothing crosses a threshold, silent, state advances
 printf '{"ts":"2026-12-09T10:00:00Z","hook":"rules/run.sh","session":"a","rule":"rep","decision":"allow","nudged":true,"agent":"main"}\n' > "$tmp/hooklog/hooks.jsonl"
 rm -f "$tmp/inbox.out" "$tmp/state/hook-noise.last"

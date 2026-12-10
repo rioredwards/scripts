@@ -1309,6 +1309,16 @@ class RulesTests(unittest.TestCase):
         name, data = self.shapes("apply_patch", readme, added="+a pilot " + DASH)[0]
         self.assertIn('"deny"', self.call(name, data, session=""))
 
+    def test_removal_only_patch_never_denies_in_cmd_and_nested_shapes(self):
+        readme = self.HOME_X + "/dev/p/README.md"
+        patch = "*** Begin Patch\n*** Update File: %s\n@@\n-a pilot %s\n+Done.\n*** End Patch" % (readme, DASH)
+        added = patch.replace("-a pilot", "+a pilot")
+        for data in ({"cmd": patch}, {"command": {"input": patch}}, {"input": {"patch": patch}}, {"cmd": [patch]}):
+            with self.subTest(shape=data):
+                self.assertEqual(self.call("apply_patch", data, session=""), "")
+        self.assertIn('"deny"', self.call("apply_patch", {"cmd": added}, session=""))
+        self.assertIn('"deny"', self.call("apply_patch", {"input": {"patch": added}}, session=""))
+
     def test_reminders_fire_once_per_context(self):
         edit = ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
         self.assertIn("utils:grumbo", self.call(*edit))

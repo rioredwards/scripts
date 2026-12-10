@@ -20,7 +20,9 @@ Checks:
                   rules/run.sh and writes one inbox line when a threshold is crossed:
                     repeats     reminders still repeating in a session: at least 3 (session, agent, rule)
                                 groups where one reminder fired 3 or more times, in the last 7 days. Only
-                                rows with an `agent` key count (rows from before once-per-context do not).
+                                rows with an `agent` key count (rows from before once-per-context do not),
+                                and each stretch between compactions of a session counts alone (compaction
+                                rows come from the hook log; a delegate's own compaction is not logged).
                     high-rate   a rule firing 5 or more times per session on average over at least 3
                                 sessions, in the last 7 days (denies and stop blocks included).
                     never-fired rules in rules.json (remind rules only; denies are safety nets that
@@ -158,6 +160,10 @@ def check_hook_noise():
     span = now - min(_ts(r["ts"]) for r in rows)
     week = now - timedelta(days=NOISE_WINDOW_DAYS)
     month = now - timedelta(days=NEVER_FIRED_DAYS)
+    compactions = collections.defaultdict(list)  # session -> compaction times: markers reset there
+    for r in rows:
+        if r.get("hook") == "compact-reanchor.sh" and r.get("session"):
+            compactions[r["session"]].append(_ts(r["ts"]))
     fires = []  # (ts, session, agent-or-None, rule id, was a reminder, row has agent key)
     for r in rows:
         if r.get("hook") != "rules/run.sh" or not r.get("session") or not r.get("rule"):
@@ -166,7 +172,9 @@ def check_hook_noise():
         for rid in r["rule"].split(","):
             fires.append((_ts(r["ts"]), r["session"], r.get("agent"), rid.strip(), reminder, "agent" in r))
     parts = []
-    groups = collections.Counter((s, a, rid) for t, s, a, rid, rem, has in fires if t >= week and rem and has)
+    # A compaction legitimately re-fires a reminder, so each context between compactions counts alone.
+    groups = collections.Counter((s, a, rid, sum(c <= t for c in compactions[s]))
+                                 for t, s, a, rid, rem, has in fires if t >= week and rem and has)
     repeating = [(k, n) for k, n in groups.items() if n >= NOISE_REPEAT_FIRES]
     if len(repeating) >= NOISE_REPEAT_GROUPS:
         by_rule = collections.Counter(k[2] for k, _ in repeating)

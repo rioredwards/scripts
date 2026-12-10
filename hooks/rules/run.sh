@@ -63,12 +63,7 @@ if [ "$KIND" = "tool" ]; then
     .tool_input
     | if $tool == "Edit" and type == "object" then del(.old_string)
       elif $tool == "MultiEdit" and type == "object" then del(.edits[]?.old_string)
-      elif ($tool | test("(^|[._])apply_patch$")) then
-        if type == "object" then
-          if has("input") then .input |= patchstrip
-          elif has("patch") then .patch |= patchstrip
-          elif has("command") then .command |= patchstrip else . end
-        else patchstrip end
+      elif ($tool | test("(^|[._])apply_patch$")) then patchtext | patchstrip
       else . end
     | if . == null then "" elif type == "string" then . else tostring end
   ' 2>/dev/null)"
