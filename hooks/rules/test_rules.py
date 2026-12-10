@@ -78,6 +78,13 @@ class RulesTests(unittest.TestCase):
             ("Read", {"file_path": "/Users/x/.local/state/app-walkthrough/../grumbo-cases.bak/x"}),
             ("Glob", {"pattern": "/Users/x/.local/state/*/hidden/**"}),
             ("Glob", {"pattern": "/Users/x/.local/state/{a,grumbo-cases}/**"}),
+            # Any spelling of the state folder counts: relative, doubled or dotted slashes, a climb before it.
+            ("Bash", {"command": "cd ~/.local && cat state/*/hidden/*/prompt.txt"}),
+            ("Bash", {"command": "cat ~/.local/./state/g*/hidden/c-1/prompt.txt"}),
+            ("Bash", {"command": "cat ~/.local//state/g*/hidden/c-1/prompt.txt"}),
+            ("Bash", {"command": "cat ~/.local/share/../state/g*/hidden/c-1/prompt.txt"}),
+            ("Glob", {"pattern": "state/*/hidden/**", "path": "/Users/x/.local"}),
+            ("Glob", {"pattern": "state/g*/**", "path": "/Users/x/.local"}),
         )
         for tool, inp in denied:
             with self.subTest(blocked=inp):
@@ -104,6 +111,9 @@ class RulesTests(unittest.TestCase):
             # Other repos' state folders hold no bank.
             ("Bash", {"command": "grep -c openclaw ~/.dotfiles/state/*/versions.txt"}),
             ("Glob", {"pattern": "/Users/x/.dotfiles/state/*/versions.txt"}),
+            # Two dots inside a filename are not a climb.
+            ("Bash", {"command": "ls ~/.local/state/front-desk-system/reports/a..b.html"}),
+            ("Read", {"file_path": "/Users/x/.local/state/front-desk-system/reports/a..b.html"}),
         )
         for tool, inp in allowed:
             with self.subTest(allowed=inp):
