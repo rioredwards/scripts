@@ -53,6 +53,7 @@ sc | sc --help
 text-phone-summary | text-phone-summary --help
 tool-check | tool-check --help
 hourly-checks | hourly-checks --help >/dev/null
+sa-uptime | sa-uptime --help >/dev/null
 system-catalog | system-catalog --help
 usage-pace | sh "$HOME/scripts/tests/usage-pace-test.sh"
 validate-recent-projects.sh | validate-recent-projects.sh

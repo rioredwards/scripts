@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""sa-uptime: hourly production health check for Straightaway Next. No model call.
+
+Replaces the Claude Desktop task sa-next-uptime. One unauthenticated GET of
+https://straightaway-next.vercel.app/api/health; nothing else in production is touched.
+
+HEALTHY: HTTP 200 and a JSON body with "ok": true. Anything else is DOWN (non-200, connect error,
+timeout, bad body). Timeouts, connection errors and 5xx are retried twice, 30 s apart, like the old
+`curl --retry 2 --retry-delay 30`; a 4xx or a bad body is final at once.
+
+Alerts fire on the change, not every hour: UP to DOWN texts Rio (`sc text-phone`) and adds a PM
+inbox status line (source sa-uptime); DOWN to UP does the same once to say it recovered. The old task
+had no repeat suppression (it texted every hour of an outage), so this is the one deliberate change.
+If an alert route fails, the run exits 1 and the unsent route is retried next hour.
+
+Runs from launchd (com.rioredwards.sa-uptime) on the Mac Mini, hourly 06:00-20:00 local time (Pacific).
+
+Usage:
+  sa-uptime            check, alert on change, update state
+  sa-uptime --dry-run  check for real, print what it would send; sends nothing, keeps state
+
+Files: state ~/.local/state/sa-uptime/state.json (overwritten in place, tiny);
+log ~/Library/Logs/sa-uptime/sa-uptime.log (trimmed to the newest 500 lines).
+Exit 0 ok (including a DOWN whose alert was delivered), 1 an alert route or the state failed.
+Env overrides (tests): SA_UPTIME_URL, SA_UPTIME_STATE_DIR, SA_UPTIME_LOG, SA_UPTIME_RETRY_DELAY,
+SA_UPTIME_TEXT_CMD, SA_UPTIME_INBOX_CMD (whitespace-separated command; the message is appended).
+"""
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+import traceback
+import urllib.error
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path.home()
+URL = os.environ.get("SA_UPTIME_URL", "https://straightaway-next.vercel.app/api/health")
+STATE_DIR = Path(os.environ.get("SA_UPTIME_STATE_DIR", HOME / ".local/state/sa-uptime"))
+LOG = Path(os.environ.get("SA_UPTIME_LOG", HOME / "Library/Logs/sa-uptime/sa-uptime.log"))
+RETRY_DELAY = float(os.environ.get("SA_UPTIME_RETRY_DELAY", "30"))
+TEXT_CMD = shlex.split(os.environ.get("SA_UPTIME_TEXT_CMD", f"{HOME}/scripts/sc text-phone"))
+INBOX_CMD = shlex.split(
+    os.environ.get("SA_UPTIME_INBOX_CMD", f"{HOME}/dev/project-manager/scripts/pm_inbox.py add sa-uptime status")
+)
+ATTEMPTS = 3
+TIMEOUT = 20
+LOG_KEEP = 500
+ROUTES = ("text", "inbox")
+
+
+def now_local() -> str:
+    return datetime.now().astimezone().strftime("%H:%M %Z")
+
+
+def log(msg: str) -> None:
+    line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} {msg}"
+    print(line, flush=True)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a") as f:
+        f.write(line + "\n")
+    lines = LOG.read_text().splitlines()
+    if len(lines) > LOG_KEEP * 2:
+        LOG.write_text("\n".join(lines[-LOG_KEEP:]) + "\n")
+
+
+def fetch_once() -> tuple[bool, str, bool]:
+    """One GET. Returns (healthy, detail, retryable)."""
+    req = urllib.request.Request(URL, headers={"user-agent": "sa-uptime"})
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            code, body = resp.status, resp.read(65536)
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code}", e.code >= 500
+    except Exception as e:  # timeout, DNS, refused, TLS: all DOWN and retryable
+        return False, f"{type(e).__name__}: {e}", True
+    took = time.monotonic() - t0
+    if code != 200:
+        return False, f"HTTP {code}", False
+    try:
+        ok = json.loads(body).get("ok") is True
+    except Exception:
+        ok = False
+    if not ok:
+        return False, 'HTTP 200 but body lacks "ok":true', False
+    return True, f"HTTP 200 in {took:.2f}s", False
+
+
+def check() -> tuple[bool, str]:
+    for attempt in range(1, ATTEMPTS + 1):
+        healthy, detail, retryable = fetch_once()
+        if healthy or not retryable or attempt == ATTEMPTS:
+            return healthy, detail
+        log(f"attempt {attempt} failed ({detail}); retrying in {RETRY_DELAY:g}s")
+        time.sleep(RETRY_DELAY)
+    raise AssertionError("unreachable")
+
+
+def load_state() -> dict:
+    path = STATE_DIR / "state.json"
+    if not path.exists():
+        return {"status": "up", "notified": {}}
+    return json.loads(path.read_text())  # corrupt state raises: fail loud
+
+
+def save_state(state: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_DIR / "state.json.tmp"
+    tmp.write_text(json.dumps(state, indent=1, sort_keys=True))
+    tmp.replace(STATE_DIR / "state.json")
+
+
+def messages(healthy: bool, detail: str) -> dict:
+    t = now_local()
+    if healthy:
+        return {
+            "text": f"SA Next production RECOVERED at {t}: {detail}.",
+            "inbox": f"SA Next production health check recovered at {t}: {detail}",
+        }
+    return {
+        "text": f"URGENT: SA Next production DOWN: {detail} at {t}. Staff may be blocked.",
+        "inbox": f"SA Next production health check failed at {t}: {detail}",
+    }
+
+
+def send(route: str, message: str) -> None:
+    cmd = (TEXT_CMD if route == "text" else INBOX_CMD) + [message]
+    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120)
+
+
+def run(dry: bool) -> int:
+    state = load_state()
+    healthy, detail = check()
+    status = "up" if healthy else "down"
+    log(f"{status.upper()}: {detail}")
+
+    # A change since the last run starts a new notification; an unfinished one carries on.
+    if status != state["status"]:
+        state = {"status": status, "since": now_local(), "notified": {}, "pending": True}
+    elif not state.get("pending"):
+        if not dry:
+            save_state(state)
+        return 0  # steady state: say nothing
+
+    msgs = messages(healthy, detail)
+    failed = []
+    for route in ROUTES:
+        if state["notified"].get(route):
+            continue
+        if dry:
+            log(f"dry-run: would send {route}: {msgs[route]}")
+            continue
+        try:
+            send(route, msgs[route])
+            state["notified"][route] = True
+            log(f"sent {route}")
+        except Exception as e:
+            detail_err = getattr(e, "stderr", "") or str(e)
+            log(f"FAILED {route}: {detail_err.strip()}")
+            failed.append(route)
+    if not dry:
+        state["pending"] = bool(failed)
+        save_state(state)
+    return 1 if failed else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--dry-run", action="store_true", help="check for real; no alerts, no state change")
+    args = ap.parse_args()
+    try:
+        return run(args.dry_run)
+    except Exception:
+        log("ERROR: " + traceback.format_exc().strip().replace("\n", " | "))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
