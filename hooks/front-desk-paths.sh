@@ -19,7 +19,14 @@ tool=$(printf '%s' "$input" | jq -r '.tool_name // empty')
 path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.path // empty')
 # Resolve symlinks (the file's parent when it does not exist yet) so a link cannot leave the desk folders.
 case "$path" in /*) ;; *) echo "front-desk-paths: path '$path' is not absolute" >&2; exit 2 ;; esac
-if [ -e "$path" ]; then path=$(realpath "$path"); else path=$(realpath "$(dirname "$path")")/$(basename "$path"); fi || { echo "front-desk-paths: cannot resolve '$path'" >&2; exit 2; }
+[ ! -L "$path" ] || [ -e "$path" ] || { echo "front-desk-paths: dangling symlink '$path'" >&2; exit 2; }
+if [ -e "$path" ]; then
+  real=$(realpath "$path") || { echo "front-desk-paths: cannot resolve '$path'" >&2; exit 2; }
+else
+  parent=$(realpath "$(dirname "$path")") || { echo "front-desk-paths: parent folder of '$path' does not exist" >&2; exit 2; }
+  real=$parent/$(basename "$path")
+fi
+path=$real
 dir=$(realpath "$dir")
 case "$path" in
   "$dir"/*) exit 0 ;;
