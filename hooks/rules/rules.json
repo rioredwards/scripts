@@ -157,7 +157,7 @@
       },
       "unless": "\"model\":\"[^\"]|\"subagent_type\":\"(fork|web-fetch|claude-code-guide|statusline-setup|lighthouse-auditor|core:(investigator|verifier))\"",
       "do": "remind",
-      "text": "Model sizing, Rio's rule of thumb (advice; nothing is blocked): name a model and an effort on each subagent or worker you launch (`effort` on the Agent tool, `reasoningEffort` on Codex and T3), sized to the task, instead of inheriting yours. Small = Haiku/Luna, medium = Sonnet/Terra, large = Opus/Sol; never Fable or Astra. Explore: small, medium for diagnosis or security. Plan: large. Build, validate: medium. Review: medium, large for work repos or hard-to-undo changes, by an agent that neither planned nor built it. Shallow slips: raise effort, up to high. Bad judgment: next size up. A small task can run on small models end to end, its plan, build and review included."
+      "text": "Model sizing, Rio's rule of thumb (advice; nothing is blocked): name a model and an effort on each subagent or worker you launch (`effort` on the Agent tool, `reasoningEffort` on Codex and T3), sized to the task, instead of inheriting yours. Small = Haiku/Luna, medium = Sonnet/Terra, large = Opus/Sol; never Fable or Astra. Explore: small, medium for diagnosis, large for security. Plan: large. Build, validate: medium. Review: medium, large for work repos or hard-to-undo changes, by an agent that neither planned nor built it. Shallow slips: raise effort, up to high. Bad judgment: next size up. A small task can run on small models end to end, its plan, build and review included."
     },
     {
       "id": "subagent-model-ruled-out",
