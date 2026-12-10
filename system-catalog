@@ -242,7 +242,8 @@ def t3_tasks():
     return out
 
 # Codex's automation_runs.status is the inbox review state, not an outcome: a row means the run launched.
-RUN_STATES = {"PENDING_REVIEW", "ARCHIVED"}
+# IN_PROGRESS is a run Codex has not closed yet; run_state() reads its rollout file to tell "running now" from "stuck".
+RUN_STATES = {"PENDING_REVIEW", "ARCHIVED", "IN_PROGRESS"}
 DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
 
 def period_ms(rrule, name):

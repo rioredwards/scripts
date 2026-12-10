@@ -97,12 +97,17 @@ automation("a-abort", "ACTIVE", daily)
 automation("a-abort-old", "ACTIVE", daily)
 automation("a-running", "ACTIVE", daily)
 automation("a-stuck", "ACTIVE", daily)
+automation("a-prog-running", "ACTIVE", daily)
+automation("a-prog-stale", "ACTIVE", daily)
+automation("a-prog-paused", "PAUSED", daily)
 RUNS = [("a-ok", "ARCHIVED", 60), ("a-ok", "PENDING_REVIEW", 10), ("a-stale", "PENDING_REVIEW", 96), ("a-fail", "PENDING_REVIEW", 40),
         ("a-fail", "FAILED", 10), ("a-weekly", "PENDING_REVIEW", 120), ("a-paused-stale", "PENDING_REVIEW", 500),
         ("a-abort", "PENDING_REVIEW", 40), ("a-abort", "PENDING_REVIEW", 12), ("a-abort-old", "PENDING_REVIEW", 40), ("a-abort-old", "PENDING_REVIEW", 12),
-        ("a-running", "PENDING_REVIEW", 0.1), ("a-stuck", "PENDING_REVIEW", 2)]
+        ("a-running", "PENDING_REVIEW", 0.1), ("a-stuck", "PENDING_REVIEW", 2),
+        ("a-prog-running", "IN_PROGRESS", 0.1), ("a-prog-stale", "IN_PROGRESS", 5), ("a-prog-paused", "IN_PROGRESS", 5)]
 UNFINISHED.update({("a-abort", 12): ("turn_aborted", 60), ("a-abort-old", 40): ("turn_aborted", 60), ("a-paused-stale", 500): ("turn_aborted", 60),
-                   ("a-running", 0.1): (None, 120), ("a-stuck", 2): (None, 3600)})
+                   ("a-running", 0.1): (None, 120), ("a-stuck", 2): (None, 3600),
+                   ("a-prog-running", 0.1): (None, 120), ("a-prog-stale", 5): (None, 5 * 3600), ("a-prog-paused", 5): (None, 5 * 3600)})
 make_db(RUNS, [("a-hb", 0.5)])
 T3_DB = os.path.join(H, ".t3/userdata/statev2.sqlite")
 T3_SECRET = "webhook-token-must-never-appear"
@@ -190,6 +195,9 @@ check(nj("a-paused-stale")["health"] == "not checked" and "paused" in nj("a-paus
 check(nj("a-abort")["health"] == "failing" and "did not finish" in nj("a-abort")["reason"], "latest run with turn_aborted is failing")
 check(nj("a-running")["health"] == "not checked" and "running now" in nj("a-running")["reason"], "unfinished run with a recently written rollout is running now, not failing")
 check(nj("a-stuck")["health"] == "failing" and "never finished" in nj("a-stuck")["reason"], "unfinished run with a stale rollout is failing")
+check(nj("a-prog-running")["health"] == "not checked" and "running now" in nj("a-prog-running")["reason"], "IN_PROGRESS run with a live rollout is a known state: running now")
+check(nj("a-prog-stale")["health"] == "failing" and "never finished" in nj("a-prog-stale")["reason"], "IN_PROGRESS run idle for hours is stale: failing, not a crash")
+check(nj("a-prog-paused")["health"] == "not checked" and "paused" in nj("a-prog-paused")["reason"], "paused wins over a stuck IN_PROGRESS run")
 check(nj("a-abort-old")["health"] == "ok", "an older unfinished run does not matter once the latest finished")
 check(nj("a-paused-stale")["health"] == "not checked" and "paused" in nj("a-paused-stale")["reason"], "paused job's rollout is never read")
 check("no run record" in nj("a-hb")["reason"], "heartbeat with no automation_runs row says its ok is unverified for finishing")
