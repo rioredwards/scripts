@@ -27,6 +27,8 @@ Exit 0 every check ran, 1 a check or an inbox write failed.
 Env overrides (tests): SYSTEM_HEALTH_LOG, SYSTEM_HEALTH_OVERDUE_CMD and SYSTEM_HEALTH_INBOX_CMD
 (whitespace-separated commands; the inbox source, `status` and the line are appended to the latter).
 """
+from __future__ import annotations
+
 import argparse
 import os
 import re
