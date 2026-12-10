@@ -104,6 +104,40 @@ RUNS = [("a-ok", "ARCHIVED", 60), ("a-ok", "PENDING_REVIEW", 10), ("a-stale", "P
 UNFINISHED.update({("a-abort", 12): ("turn_aborted", 60), ("a-abort-old", 40): ("turn_aborted", 60), ("a-paused-stale", 500): ("turn_aborted", 60),
                    ("a-running", 0.1): (None, 120), ("a-stuck", 2): (None, 3600)})
 make_db(RUNS, [("a-hb", 0.5)])
+T3_DB = os.path.join(H, ".t3/userdata/statev2.sqlite")
+T3_SECRET = "webhook-token-must-never-appear"
+
+
+def iso(h_from_now):
+    import datetime
+    return datetime.datetime.fromtimestamp(NOW_MS / 1000 + h_from_now * 3600, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def t3_db(tasks):
+    os.makedirs(os.path.dirname(T3_DB), exist_ok=True)
+    if os.path.exists(T3_DB):
+        os.remove(T3_DB)
+    db = sqlite3.connect(T3_DB)
+    db.execute("CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY, title TEXT, prompt TEXT, enabled INTEGER, schedule_json TEXT, "
+               "next_run_at TEXT, last_run_at TEXT, last_run_status TEXT, last_run_error TEXT, webhook_token TEXT, webhook_secret TEXT)")
+    for i, (title, enabled, schedule, status, last_h, next_h, error) in enumerate(tasks):
+        db.execute("INSERT INTO scheduled_tasks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                   ("t%d" % i, title, "Prompt for " + title, enabled, json.dumps(schedule), None if next_h is None else iso(next_h),
+                    None if last_h is None else iso(last_h), status, error, T3_SECRET, T3_SECRET))
+    db.commit()
+    db.close()
+
+
+T3_TASKS = [
+    ("T3 weekly", 1, {"type": "fixed_time", "timeOfDay": "23:00", "weekdays": [0]}, "succeeded", -10, 72, None),
+    ("T3 new", 1, {"type": "fixed_time", "timeOfDay": "06:00", "weekdays": [0, 1, 2, 3, 4, 5, 6]}, "never", None, 5, None),
+    ("T3 missed", 1, {"type": "fixed_time", "timeOfDay": "09:00", "weekdays": [1]}, "succeeded", -170, -2, None),
+    ("T3 failed", 1, {"type": "interval", "everyMs": 3600000}, "failed", -1, 0.5, "boom: no thread\nsecond line"),
+    ("T3 off", 0, {"type": "webhook"}, "never", None, None, None),
+    ("T3 hook", 1, {"type": "webhook", "signature": None}, "succeeded", -2, None, None),
+    ("T3 busy", 1, {"type": "manual"}, "running", -0.1, None, None),
+]
+t3_db(T3_TASKS)
 put("Library/Logs/tool-check/2026-11-18.log", "Tool check: old (h) 2026-11-18 03:20:00\n\n[BROKE] tool good - exit 9\n")
 put("Library/Logs/tool-check/2026-11-19.log", "\n".join([
     "Tool check: 3 ok, 1 broke, 1 skipped (host) 2026-11-19 03:22:15", "",
@@ -160,6 +194,17 @@ check(nj("a-abort-old")["health"] == "ok", "an older unfinished run does not mat
 check(nj("a-paused-stale")["health"] == "not checked" and "paused" in nj("a-paused-stale")["reason"], "paused job's rollout is never read")
 check("no run record" in nj("a-hb")["reason"], "heartbeat with no automation_runs row says its ok is unverified for finishing")
 check(not any("no check yet" in e["reason"] for e in cat["entries"] if e["kind"] == "nightly job"), "no nightly job says no check yet")
+t3 = lambda n: by[("scheduled task", n)]
+check(t3("T3 weekly")["health"] == "ok" and t3("T3 weekly")["trigger"] == "T3 Code: weekly Sun 23:00" and "10h ago" in t3("T3 weekly")["reason"], "T3 task: last run succeeded, next run ahead: ok, with trigger and age")
+check(t3("T3 weekly")["where"] == "~/.t3/userdata/statev2.sqlite" and t3("T3 weekly")["goal"] == "Prompt for T3 weekly", "T3 task: where and goal")
+check(t3("T3 new")["health"] == "not checked" and "not due" in t3("T3 new")["reason"] and t3("T3 new")["trigger"] == "T3 Code: daily 06:00", "T3 task never run, first run ahead: not failing")
+check(t3("T3 missed")["health"] == "failing" and "missed its run" in t3("T3 missed")["reason"], "T3 task whose next run is overdue is failing")
+check(t3("T3 failed")["health"] == "failing" and "boom: no thread" in t3("T3 failed")["reason"] and "second line" not in t3("T3 failed")["reason"]
+      and t3("T3 failed")["trigger"] == "T3 Code: every 60 min", "T3 task whose latest run failed is failing with the first error line")
+check(t3("T3 off")["reason"] == "disabled" and t3("T3 off")["health"] == "not checked", "disabled T3 task is not checked")
+check(t3("T3 hook")["health"] == "ok" and t3("T3 hook")["trigger"] == "T3 Code: webhook", "webhook T3 task that last succeeded is ok")
+check(t3("T3 busy")["health"] == "not checked" and "running" in t3("T3 busy")["reason"], "running T3 task is not failing")
+check(T3_SECRET not in open(OUT).read(), "T3 webhook tokens never reach the catalog")
 check(by[("pm2 process", "up")]["health"] == "ok" and by[("pm2 process", "down")]["health"] == "failing", "pm2 health")
 check(by[("pm2 process", "once-ok")]["health"] == "ok" and "one-time" in by[("pm2 process", "once-ok")]["reason"] and by[("pm2 process", "once-bad")]["health"] == "failing", "a one-time pm2 job that finished cleanly is ok; one that exited nonzero is failing")
 check(cat["sources"]["toolCheck"]["at"].startswith("2026-11-19T03:22:15"), "tool-check run time recorded")
@@ -198,6 +243,16 @@ for bad in ("RRULE:FREQ=DAILY;BYDAY=MO,TU", "RRULE:FREQ=HOURLY;BYDAY=MO,TU,WE,TH
     automation("a-badshape", "ACTIVE", bad)
     check((r := run()).returncode != 0 and "a-badshape" in r.stderr and open(OUT).read() == first, "schedule the window rule cannot handle fails loudly: " + bad)
 os.remove(os.path.join(H, ".codex/automations/a-badshape/automation.toml"))
+t3_db(T3_TASKS + [("T3 odd", 1, {"type": "cron", "expr": "* * * * *"}, "never", None, 1, None)])
+check((r := run()).returncode != 0 and "T3 odd" in r.stderr and open(OUT).read() == first, "unknown T3 schedule type fails loudly")
+t3_db(T3_TASKS + [("T3 odd", 1, {"type": "manual"}, "cancelled", -1, None, None)])
+check((r := run()).returncode != 0 and "cancelled" in r.stderr and open(OUT).read() == first, "unknown T3 run status fails loudly")
+os.remove(T3_DB)
+check((r := run()).returncode != 0 and "statev2.sqlite" in r.stderr and open(OUT).read() == first, "missing T3 database fails loudly")
+t3_db([])
+check((r := run()).returncode == 0, "no T3 tasks at all is fine: " + r.stderr)
+first = open(OUT).read()
+t3_db(T3_TASKS)
 for bad, err in (("[BROKE] launchd job launchctl - list failed", "match no catalog entry"), ("[BROKE] tool check inventory - check crashed", "unrecognized")):
     put("Library/Logs/tool-check/2026-11-19.log", "Tool check: (h) 2026-11-19 03:22:15\n\n%s\n" % bad)
     check((r := run()).returncode != 0 and err in r.stderr and open(OUT).read() == first, "fails loudly, old file kept: " + bad)

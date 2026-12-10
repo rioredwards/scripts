@@ -6,7 +6,8 @@
 
 Entry: name, kind, where, trigger, goal (may be empty), health (ok | failing | not checked), reason,
 lastAudited (empty until the nightly audit exists). Health comes from tool-check's latest log (tools,
-launchd jobs, scheduled tasks), `pm2 jlist`, and ~/.codex/sqlite/codex.db (nightly jobs: latest run vs the
+launchd jobs, Claude Desktop scheduled tasks), `pm2 jlist`, ~/.t3/userdata/statev2.sqlite (T3 Code scheduled tasks:
+latest run status, and a run overdue by 15 minutes) and ~/.codex/sqlite/codex.db (nightly jobs: latest run vs the
 window its schedule implies); other kinds are "not checked". An unreadable source
 exits 1 and leaves the old file untouched. Daily 03:40 via launchd com.rioredwards.system-catalog.
 Test env: SYSTEM_CATALOG_HOME (for ~), SYSTEM_CATALOG_SKILLS, SYSTEM_CATALOG_PM2_JSON (a file),
@@ -188,6 +189,58 @@ def scheduled_tasks(health):
             out.append(entry(t["id"], "scheduled task", skill or f, trig, goal, h, why))
     return out
 
+WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]  # T3 numbers weekdays from Sunday = 0
+
+def t3_trigger(s, title):
+    kind = s.get("type")
+    if kind == "fixed_time":
+        days = sorted(s["weekdays"])
+        when = "daily" if len(days) == 7 else "weekly " + ",".join(WEEKDAYS[d] for d in days)
+        return "T3 Code: %s %s" % (when, s["timeOfDay"])
+    if kind == "interval":
+        return "T3 Code: every %d min" % (s["everyMs"] // 60000)
+    if kind in ("once", "manual", "webhook"):
+        return "T3 Code: " + {"once": "one-time", "manual": "manual", "webhook": "webhook"}[kind]
+    raise SystemExit("ERROR: T3 task %s: unknown schedule type %r; teach system-catalog what it means" % (title, kind))
+
+def iso_ms(text):
+    return int(datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000)
+
+def t3_tasks():
+    """T3 Code scheduled tasks, read-only from its state database. Never reads webhook tokens or secrets."""
+    path = p(".t3/userdata/statev2.sqlite")
+    if not os.path.isfile(path):
+        raise SystemExit("ERROR: T3 Code database missing: " + tilde(path))
+    try:
+        db = open_ro(path)
+        rows = db.execute("SELECT title, prompt, enabled, schedule_json, last_run_status, last_run_at, next_run_at, "
+                          "last_run_error FROM scheduled_tasks ORDER BY title").fetchall()
+        db.close()
+    except sqlite3.Error as e:
+        raise SystemExit("ERROR: %s: %s (%s)" % (tilde(path), e, open_facts(path)))
+    now = int(os.environ.get("SYSTEM_CATALOG_NOW") or time.time()) * 1000
+    out = []
+    for title, prompt, enabled, schedule, status, last_at, next_at, error in rows:
+        trig = t3_trigger(json.loads(schedule), title)
+        ago = "%dh ago" % ((now - iso_ms(last_at)) // 3600000) if last_at else ""
+        h = UNCHECKED
+        if not enabled:
+            why = "disabled"
+        elif status == "failed":
+            h, why = FAIL, "latest run failed (%s): %s" % (ago, (error or "no error text").strip().splitlines()[0][:120])
+        elif status == "running":
+            why = "running now"
+        elif next_at and now - iso_ms(next_at) > QUIET_LIMIT_S * 1000:
+            h, why = FAIL, "missed its run due %s UTC (is T3 Code running?)" % next_at[:16].replace("T", " ")
+        elif status == "succeeded":
+            h, why = OK, "last run " + ago
+        elif status == "never":
+            why = "new: first run not due yet"
+        else:
+            raise SystemExit("ERROR: T3 task %s: unknown run status %r; teach system-catalog what it means" % (title, status))
+        out.append(entry(title, "scheduled task", path, trig, prompt[:140], h, why, keep_reason=True))
+    return out
+
 # Codex's automation_runs.status is the inbox review state, not an outcome: a row means the run launched.
 RUN_STATES = {"PENDING_REVIEW", "ARCHIVED"}
 DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
@@ -317,9 +370,9 @@ def nightly_jobs():
 
 def build():
     health, log, log_at = tool_check_log()
-    groups = [skills(), plugins(), hooks(), hook_rules(), tools(health), launchd(health), pm2(), scheduled_tasks(health), nightly_jobs()]
-    for g, what in zip(groups, ["skills", "plugins", "hooks", "hook rules", "tools", "launchd jobs", "pm2 processes", "scheduled tasks", "nightly jobs"]):
-        if not g and what != "pm2 processes":
+    groups = [skills(), plugins(), hooks(), hook_rules(), tools(health), launchd(health), pm2(), scheduled_tasks(health), t3_tasks(), nightly_jobs()]
+    for g, what in zip(groups, ["skills", "plugins", "hooks", "hook rules", "tools", "launchd jobs", "pm2 processes", "scheduled tasks", "T3 Code tasks", "nightly jobs"]):
+        if not g and what not in ("pm2 processes", "T3 Code tasks"):
             raise SystemExit("ERROR: no %s found" % what)
     lost = ["%s %s" % k for k, (h, _) in health.items() if h == FAIL]  # e.g. launchctl itself failed
     if lost:
