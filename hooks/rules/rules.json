@@ -598,7 +598,7 @@
       "on": "tool",
       "match": {
         "tool": "^(Read|Grep|Edit|MultiEdit|Write|NotebookEdit)$",
-        "content": "\"(file_path|notebook_path|path)\":\"[^\"]*(state/grumbo-c|state/grumbo[*?\\[]|state/[^\"]*[*?\\[]|/grumbo-cases/)"
+        "content": "\"(file_path|notebook_path|path)\":\"[^\"]*(state/grumbo-c|state/grumbo[*?\\[]|state/[^\"]*[*?\\[]|/grumbo-cases/|/\\.local/state/?\")"
       },
       "do": "deny",
       "text": "BLOCKED: agents reach grumbo's case bank only through `grumbo-cases` (agent-skills grumbo ref/cases.md): `list`, `add`, `hidden-check`, `judge-check`, `measure` and `trim` never print a sealed case, so they stay a fair check. Direct reads of the bank folder by path, variable or glob can reach sealed cases. Only Rio moves cases into the sealed set (`grumbo-cases hidden-apply`). Writing about the path in a commit message, note or edit is fine."
@@ -608,7 +608,7 @@
       "on": "tool",
       "match": {
         "tool": "^Glob$",
-        "content": "\"(pattern|path)\":\"[^\"]*(state/grumbo-c|state/grumbo[*?\\[]|state/[^\"]*[*?\\[]|/grumbo-cases/)"
+        "content": "\"(pattern|path)\":\"[^\"]*(state/grumbo-c|state/grumbo[*?\\[]|state/[^\"]*[*?\\[]|/grumbo-cases/|/\\.local/state/?\")"
       },
       "do": "deny",
       "text": "BLOCKED: agents reach grumbo's case bank only through `grumbo-cases` (agent-skills grumbo ref/cases.md): `list`, `add`, `hidden-check`, `judge-check`, `measure` and `trim` never print a sealed case, so they stay a fair check. Direct reads of the bank folder by path, variable or glob can reach sealed cases. Only Rio moves cases into the sealed set (`grumbo-cases hidden-apply`). Writing about the path in a commit message, note or edit is fine."

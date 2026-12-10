@@ -63,6 +63,9 @@ class RulesTests(unittest.TestCase):
             ("Glob", {"pattern": "/Users/x/.local/state/grumbo-cases/**/*.txt"}),
             ("Glob", {"pattern": "*", "path": "/Users/x/.local/state/grumbo-cases/hidden"}),
             ("Edit", {"file_path": "/Users/x/.local/state/grumbo-cases/index.json", "old_string": "a", "new_string": "b"}),
+            # A search rooted at the state folder itself walks into the bank whatever the pattern.
+            ("Glob", {"pattern": "grumbo-cases/**", "path": "/Users/x/.local/state"}),
+            ("Grep", {"pattern": "x", "path": "/Users/x/.local/state/"}),
         )
         for tool, inp in denied:
             with self.subTest(blocked=inp):
