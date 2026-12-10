@@ -57,6 +57,9 @@ def home_network(config):
     route = subprocess.check_output(['/sbin/route', '-n', 'get', 'default'], text=True)
     gateway = re.search(r'gateway: (\S+)', route).group(1)
     interface = re.search(r'interface: (\S+)', route).group(1)
+    # arp -n only reads the cache, and an idle Mac can let the router's entry expire: ping refills it.
+    subprocess.run(['/sbin/ping', '-c', '1', '-t', '2', gateway],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     arp = subprocess.check_output(['/usr/sbin/arp', '-n', gateway], text=True)
     if gateway != config['gateway'] or f"at {config['gateway_mac']} " not in arp.lower():
         raise RuntimeError('not on the verified home network; cannot send a wake signal')
