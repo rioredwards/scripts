@@ -66,6 +66,18 @@ class RulesTests(unittest.TestCase):
             # A search rooted at the state folder itself walks into the bank whatever the pattern.
             ("Glob", {"pattern": "grumbo-cases/**", "path": "/Users/x/.local/state"}),
             ("Grep", {"pattern": "x", "path": "/Users/x/.local/state/"}),
+            # A glob, brace or variable in the first folder under state/ can name the bank; so can climbing back up.
+            ("Bash", {"command": "ls ~/.local/state/g*"}),
+            ("Bash", {"command": "ls ~/.local/state//g*"}),
+            ("Bash", {"command": "ls ~/.local/state/./g*"}),
+            ("Bash", {"command": "ls \"$HOME/.local/state/\"*"}),
+            ("Bash", {"command": "cat ~/.local/state/{a,grumbo-cases}/hidden/*"}),
+            ("Bash", {"command": "cat ~/.local/state/$B/hidden/*"}),
+            ("Bash", {"command": "grep -rl x ~/.local/state/*/hidden"}),
+            ("Bash", {"command": "cat ~/.local/state/front-desk-system/../grumbo-c*/hidden/c-1/prompt.txt"}),
+            ("Read", {"file_path": "/Users/x/.local/state/app-walkthrough/../grumbo-cases.bak/x"}),
+            ("Glob", {"pattern": "/Users/x/.local/state/*/hidden/**"}),
+            ("Glob", {"pattern": "/Users/x/.local/state/{a,grumbo-cases}/**"}),
         )
         for tool, inp in denied:
             with self.subTest(blocked=inp):
@@ -84,6 +96,14 @@ class RulesTests(unittest.TestCase):
             ("Write", {"file_path": "/repo/notes.md", "content": "see /Users/x/.local/state/grumbo-cases/hidden"}),
             ("Read", {"file_path": "/Users/x/dev/agent-skills/plugins/utils/skills/grumbo/scripts/grumbo-cases"}),
             ("Grep", {"pattern": "grumbo-cases/hidden", "path": "/Users/x/dev/agent-skills"}),
+            # Globs deeper inside another tool's state folder cannot reach the bank.
+            ("Bash", {"command": "grep -l 'Stale Board Cards' $S/*.html ~/.local/state/front-desk-system/reports/*.html; ls $S/*.html"}),
+            ("Bash", {"command": "cp ~/.local/state/app-walkthrough/runs/2026-12-09-labels/shots/*.jpg $S/shots"}),
+            ("Glob", {"pattern": "/Users/x/.local/state/app-walkthrough/runs/*/findings.json"}),
+            ("Grep", {"pattern": "x", "path": "/Users/x/.local/state/front-desk-system/reports", "glob": "*.md"}),
+            # Other repos' state folders hold no bank.
+            ("Bash", {"command": "grep -c openclaw ~/.dotfiles/state/*/versions.txt"}),
+            ("Glob", {"pattern": "/Users/x/.dotfiles/state/*/versions.txt"}),
         )
         for tool, inp in allowed:
             with self.subTest(allowed=inp):
