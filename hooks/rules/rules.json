@@ -309,7 +309,7 @@
         "tool": "^(Bash|exec_command|shell)$",
         "input": "(?s)^(?=.*—).*(sed[[:space:]]+-i|perl[[:space:]]+-[a-z]*i|\\btee[[:space:]]|\\b(cat|echo|printf)\\b[^|>;&]*>(?![[:space:]]*(/dev/null([^[:alnum:]_./-]|$)|&)))"
       },
-      "unless": "(git[[:space:]]+commit|gh[[:space:]]+(pr|issue|api|release))",
+      "unless": "(git[[:space:]]+commit|gh[[:space:]]+(pr|issue|api|release))|\\A(?![\\s\\S]*<<)(?:(?:\\A|[;&|(\\n]|\\$\\()[[:space:]]*(?:(?:if|while|then|do|else|!|xargs|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*(?:git[[:space:]]+grep|grep|egrep|fgrep|rg|ag)[[:space:]][^;&|\\n]*+|[^\\x{2014}])*\\z",
       "do": "deny",
       "text": "BLOCKED: this shell command writes an em dash into a file. Em dashes are not allowed in files (code, comments, docs, configs). Rewrite with a period, comma, colon, parentheses, or ordinary hyphen. Do not work around this by encoding an em dash."
     },
