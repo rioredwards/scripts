@@ -130,12 +130,12 @@ def t3_db(tasks):
 
 T3_TASKS = [
     ("T3 weekly", 1, {"type": "fixed_time", "timeOfDay": "23:00", "weekdays": [0]}, "succeeded", -10, 72, None),
-    ("T3 new", 1, {"type": "fixed_time", "timeOfDay": "06:00", "weekdays": [0, 1, 2, 3, 4, 5, 6]}, "never", None, 5, None),
+    ("T3 new", 1, {"type": "fixed_time", "timeOfDay": "06:00"}, "never", None, 5, None),  # no weekdays: every day
     ("T3 missed", 1, {"type": "fixed_time", "timeOfDay": "09:00", "weekdays": [1]}, "succeeded", -170, -2, None),
     ("T3 failed", 1, {"type": "interval", "everyMs": 3600000}, "failed", -1, 0.5, "boom: no thread\nsecond line"),
     ("T3 off", 0, {"type": "webhook"}, "never", None, None, None),
     ("T3 hook", 1, {"type": "webhook", "signature": None}, "succeeded", -2, None, None),
-    ("T3 busy", 1, {"type": "manual"}, "running", -0.1, None, None),
+    ("T3 busy", 1, {"type": "once", "runAt": "2026-11-19T03:00:00.000Z"}, "running", -0.1, None, None),
 ]
 t3_db(T3_TASKS)
 put("Library/Logs/tool-check/2026-11-18.log", "Tool check: old (h) 2026-11-18 03:20:00\n\n[BROKE] tool good - exit 9\n")
@@ -245,7 +245,7 @@ for bad in ("RRULE:FREQ=DAILY;BYDAY=MO,TU", "RRULE:FREQ=HOURLY;BYDAY=MO,TU,WE,TH
 os.remove(os.path.join(H, ".codex/automations/a-badshape/automation.toml"))
 t3_db(T3_TASKS + [("T3 odd", 1, {"type": "cron", "expr": "* * * * *"}, "never", None, 1, None)])
 check((r := run()).returncode != 0 and "T3 odd" in r.stderr and open(OUT).read() == first, "unknown T3 schedule type fails loudly")
-t3_db(T3_TASKS + [("T3 odd", 1, {"type": "manual"}, "cancelled", -1, None, None)])
+t3_db(T3_TASKS + [("T3 odd", 1, {"type": "webhook"}, "cancelled", -1, None, None)])
 check((r := run()).returncode != 0 and "cancelled" in r.stderr and open(OUT).read() == first, "unknown T3 run status fails loudly")
 os.remove(T3_DB)
 check((r := run()).returncode != 0 and "statev2.sqlite" in r.stderr and open(OUT).read() == first, "missing T3 database fails loudly")

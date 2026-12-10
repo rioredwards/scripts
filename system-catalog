@@ -194,13 +194,13 @@ WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]  # T3 numbers weekd
 def t3_trigger(s, title):
     kind = s.get("type")
     if kind == "fixed_time":
-        days = sorted(s["weekdays"])
+        days = sorted(s.get("weekdays", range(7)))  # T3's schema: weekdays omitted means every day
         when = "daily" if len(days) == 7 else "weekly " + ",".join(WEEKDAYS[d] for d in days)
         return "T3 Code: %s %s" % (when, s["timeOfDay"])
     if kind == "interval":
         return "T3 Code: every %d min" % (s["everyMs"] // 60000)
-    if kind in ("once", "manual", "webhook"):
-        return "T3 Code: " + {"once": "one-time", "manual": "manual", "webhook": "webhook"}[kind]
+    if kind in ("once", "webhook"):
+        return "T3 Code: " + {"once": "one-time", "webhook": "webhook"}[kind]
     raise SystemExit("ERROR: T3 task %s: unknown schedule type %r; teach system-catalog what it means" % (title, kind))
 
 def iso_ms(text):
