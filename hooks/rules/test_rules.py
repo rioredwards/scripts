@@ -1140,10 +1140,39 @@ class RulesTests(unittest.TestCase):
                 self.assertEqual(out["permissionDecision"], "allow")
                 self.assertIn("subagent-model-size", out["additionalContext"])
                 self.assertIn("rule of thumb", out["additionalContext"])
-                self.assertIn("small task can run on cheap models", out["additionalContext"])
+                self.assertIn("small task can run on small models", out["additionalContext"])
+                self.assertIn("Sonnet/Terra", out["additionalContext"])
+                self.assertIn("never Fable or Astra", out["additionalContext"])
         for tool, tool_input in quiet:
             with self.subTest(quiet=tool, tool_input=tool_input):
                 self.assertNotIn("subagent-model-size", launch(tool, tool_input))
+
+    def test_unpinned_reviewer_launch_gets_the_sizing_reminder(self):
+        """The reviewer agent type has no model pin: its launcher names the tier."""
+        out = self.run_hook("tool", {"tool_name": "Agent", "tool_input": {
+            "prompt": "Skill: core:review\nreview", "subagent_type": "core:reviewer"}}).stdout
+        self.assertIn("subagent-model-size", out)
+
+    def test_launch_naming_fable_or_astra_draws_the_ruled_out_line(self):
+        """Rio, Dec 10: never delegate to Fable or Astra. Advice only; the launch still runs."""
+        def launch(tool, tool_input):
+            return self.run_hook("tool", {"tool_name": tool, "tool_input": tool_input}).stdout
+        hits = [("Agent", {"prompt": "Skill: none\nx", "model": "fable"}),
+                ("Agent", {"prompt": "Skill: none\nx", "model": "claude-fable-5-2"}),
+                ("spawn_agent", {"message": "x", "model": "gpt-6.2-astra"}),
+                ("mcp__t3-code__delegate_task", {"task": "x", "target": {"model": "Fable"}})]
+        for tool, tool_input in hits:
+            with self.subTest(hit=tool_input):
+                out = json.loads(launch(tool, tool_input))["hookSpecificOutput"]
+                self.assertEqual(out["permissionDecision"], "allow")
+                self.assertIn("subagent-model-ruled-out", out["additionalContext"])
+                self.assertIn("ruled out Fable and Astra", out["additionalContext"])
+                self.assertNotIn("subagent-model-size", out["additionalContext"])
+        for tool, tool_input in [("Agent", {"prompt": "Skill: none\nx", "model": "sonnet"}),
+                                 ("spawn_agent", {"message": "x", "model": "gpt-6.1-terra"}),
+                                 ("Bash", {"command": "echo '\"model\":\"fable\"'"})]:
+            with self.subTest(quiet=tool_input):
+                self.assertNotIn("subagent-model-ruled-out", launch(tool, tool_input))
 
     def test_partial_session_reads_get_the_full_read_rule(self):
         """Oct 29: a captain answered "what did I ask for?" from `show | awk` user turns only.
