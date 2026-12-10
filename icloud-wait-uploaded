@@ -12,7 +12,14 @@ guard args.count >= 2 else {
   exit(2)
 }
 let path = args[1]
-let timeout = args.count >= 3 ? (Double(args[2]) ?? 120) : 120
+var timeout: Double = 120
+if args.count >= 3 {
+  guard let t = Double(args[2]), t > 0 else {
+    FileHandle.standardError.write("icloud-wait-uploaded: TIMEOUT_SECONDS must be a positive number, got: \(args[2])\n".data(using: .utf8)!)
+    exit(2)
+  }
+  timeout = t
+}
 let deadline = Date().addingTimeInterval(timeout)
 let keys: Set<URLResourceKey> = [.isUbiquitousItemKey, .ubiquitousItemIsUploadedKey]
 
