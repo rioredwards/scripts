@@ -100,6 +100,8 @@ def shell_changes(command):
         if Path(tokens[i]).name != "gh" or tokens[i+1] != "issue" or tokens[i+2] not in {"create", "new", "edit"}:
             continue
         args = tokens[i+3:]
+        if args[:1] in (["--help"], ["-h"]):
+            continue  # prints usage, writes nothing
         change = {"create": tokens[i+2] in {"create", "new"}, "add": set(), "remove": set()}
         approval = re.search(r"(?:^|\s)RIO_PRIORITY_OK=([^\s]+)", command)
         change["approval"] = approval[1].strip("'\"") if approval else None

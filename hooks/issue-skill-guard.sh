@@ -20,11 +20,9 @@ SID="$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)"
 # Cheap prefilter, then the real check: an actual invocation, not a quoted mention.
 MODE=issue
 if [ -n "$CMD" ]; then
-  case "$CMD" in
-    'gh issue create --help'|'gh issue create -h'|'gh issue new --help'|'gh issue new -h'|'gh issue edit --help'|'gh issue edit -h') exit 0 ;;
-  esac
   printf '%s' "$CMD" | grep -Eq 'gh[[:space:]]+(issue[[:space:]]+(create|new|edit)|api)' || exit 0
-  printf '%s' "$CMD" | "$(dirname "$0")/lib/cmd-invokes" 'gh\s+issue\s+(create|new|edit)'
+  # `gh issue create --help` (help right after the subcommand) only prints usage.
+  printf '%s' "$CMD" | "$(dirname "$0")/lib/cmd-invokes" 'gh\s+issue\s+(create|new|edit)(?!\s+(?:--help|-h)(?:\s|$|[;&|)]))'
   invoked=$?
   if printf '%s' "$CMD" | "$(dirname "$0")/lib/cmd-invokes" 'gh\s+api'; then
     if printf '%s' "$CMD" | grep -Eq '(repos/[^[:space:]]+/issues(/[[:digit:]]+)?(/labels[^[:space:]]*)?([^/[:alnum:]_]|$)|createIssue|updateIssue|addLabelsToLabelable|removeLabelsFromLabelable)' &&

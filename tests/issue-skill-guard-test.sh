@@ -34,7 +34,18 @@ check blocked 'gh api -X PATCH repos/o/r/issues/5 -f title=x'
 check blocked 'gh api repos/o/r/issues/5 -F body=@file'
 check allowed 'gh issue view 12'
 
+# Help right after the subcommand prints usage and writes nothing, with or without the marker.
+help_cases() {
+  check allowed 'gh issue create --help'
+  check allowed 'gh issue create --help | grep -i -- "--type\|--label"; gh --version'
+  check allowed 'gh issue edit --help | grep -i parent; gh issue create -h | grep type'
+  check blocked 'gh issue create --help; gh issue create -t x -b y'
+  check blocked 'gh issue create --title x --help'
+}
+help_cases
+
 touch "/tmp/claude-issue-skill-$sid"
+help_cases
 check allowed "gh issue create -R owner/repo --title x --label P2 --body 'y
 Priority source: agent (P2). Session: $sid'"
 rm -f "/tmp/claude-issue-skill-$sid"
