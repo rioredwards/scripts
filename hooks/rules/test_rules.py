@@ -1118,6 +1118,33 @@ class RulesTests(unittest.TestCase):
                     spawn("read this url", "web-fetch")):
             self.assertNotIn("deny", out.stdout)
 
+    def test_subagent_model_size_nudge(self):
+        """Dec 10: both front desks ran every worker on the priciest model. A launch that names
+        no model gets Rio's sizing rule of thumb; it never blocks. Pinned agent types and
+        launches that name a model stay quiet. Covers Claude, Codex and T3 Code launchers."""
+        def launch(tool, tool_input):
+            return self.run_hook("tool", {"tool_name": tool, "tool_input": tool_input}).stdout
+        brief = "Skill: none\nfind the config"
+        nudged = [("Agent", {"prompt": brief, "subagent_type": "general-purpose"}),
+                  ("spawn_agent", {"message": "x"}),
+                  ("mcp__t3-code__delegate_task", {"task": "x"}),
+                  ("mcp__t3-code__t3_thread_launch", {"title": "x", "message": "y"})]
+        quiet = [("Agent", {"prompt": brief, "model": "haiku"}),
+                 ("Agent", {"prompt": brief, "subagent_type": "core:investigator"}),
+                 ("spawn_agent", {"message": "x", "model": "gpt-6-luna"}),
+                 ("mcp__t3-code__delegate_task", {"task": "x", "target": {"model": "sonnet"}}),
+                 ("Bash", {"command": "echo spawn_agent"})]
+        for tool, tool_input in nudged:
+            with self.subTest(nudged=tool):
+                out = json.loads(launch(tool, tool_input))["hookSpecificOutput"]
+                self.assertEqual(out["permissionDecision"], "allow")
+                self.assertIn("subagent-model-size", out["additionalContext"])
+                self.assertIn("rule of thumb", out["additionalContext"])
+                self.assertIn("small task can run on cheap models", out["additionalContext"])
+        for tool, tool_input in quiet:
+            with self.subTest(quiet=tool, tool_input=tool_input):
+                self.assertNotIn("subagent-model-size", launch(tool, tool_input))
+
     def test_partial_session_reads_get_the_full_read_rule(self):
         """Oct 29: a captain answered "what did I ask for?" from `show | awk` user turns only.
         Partial reads get the full-read rule in Claude and Codex; full reads and search stay quiet."""

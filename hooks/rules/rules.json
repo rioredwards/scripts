@@ -150,6 +150,16 @@
       "text": "This shell command writes into Rio's agentic system (skills, ledger, hooks, agent rules, dotfiles). All system changes go through the `utils:grumbo` skill, invoke it FIRST if you haven't since this session started or was last compacted (compaction drops its rules)."
     },
     {
+      "id": "subagent-model-size",
+      "on": "tool",
+      "match": {
+        "tool": "^(Agent|Task|spawn_agent)$|__(delegate_task|t3_thread_launch|create_threads)$"
+      },
+      "unless": "\"model\":\"[^\"]|\"subagent_type\":\"(fork|web-fetch|claude-code-guide|statusline-setup|lighthouse-auditor|core:(investigator|verifier|reviewer))\"",
+      "do": "remind",
+      "text": "Model sizing, Rio's rule of thumb (advice; nothing is blocked): name a model on each subagent or worker you launch, sized to the task, instead of inheriting yours. Lookups, research and exploring: cheap (Claude `haiku` or `sonnet`; Codex Luna). Plans, building and review of substantial work: strong (Claude `opus`; Codex Sol; Astra only for frontier problems). A small task can run on cheap models end to end, its plan, build and review included."
+    },
+    {
       "id": "global-rules-placement",
       "on": "tool",
       "match": {

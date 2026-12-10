@@ -192,6 +192,9 @@ class SharedHooks(unittest.TestCase):
             self.assertIn('first stop for almost any information', c)
             self.assertIn('`utils:sesh`', c)
             self.assertIn('`core:explore`', c)
+            # Same words the launcher gets from rules.json#subagent-model-size (one source).
+            self.assertIn('Model sizing, Rio\'s rule of thumb', c)
+            self.assertIn('small task can run on cheap models', c)
         r = self.run_hook('subagent-skill-note.sh', {'session_id': 's', 'agent_type': 'web-fetch'})
         self.assertEqual((r.returncode, r.stdout), (0, ''))
 
