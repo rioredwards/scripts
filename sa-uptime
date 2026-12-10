@@ -78,7 +78,7 @@ def fetch_once() -> tuple[bool, str, bool]:
     except urllib.error.HTTPError as e:
         return False, f"HTTP {e.code}", e.code >= 500
     except Exception as e:  # timeout, DNS, refused, TLS: all DOWN and retryable
-        return False, f"{type(e).__name__}: {e}", True
+        return False, f"{type(e).__name__}: {e}"[:100], True  # keeps the text under 200 chars
     took = time.monotonic() - t0
     if code != 200:
         return False, f"HTTP {code}", False
