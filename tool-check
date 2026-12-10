@@ -9,7 +9,8 @@
 
 Checks: (1) every line of tool-inventory (including the ~/dev repos' offline test suites), (2) ~/tools/*/test.sh and tests/run-all.sh, (3) executables
 missing from the inventory, (4) com.rio* launchd jobs with a nonzero last exit, or installed but not loaded and not disabled, (5) enabled Claude
-Desktop scheduled tasks that missed their latest cron slot or whose latest run recorded an error.
+Desktop scheduled tasks that missed their latest cron slot, or whose latest run or any run in the last 24h recorded an error
+(a usage limit, API error or crash: the run never did its work).
 Each check has a timeout (60s default); a hang counts as broken. Full log: ~/Library/Logs/tool-check/DATE.log.
 
 Test overrides (env): TOOL_CHECK_SCRIPTS, _TOOLS, _LOGDIR, _INBOX_DIR, _ASKS, _TASKS_GLOB,
@@ -46,6 +47,7 @@ TASKS_GLOB = _path("TOOL_CHECK_TASKS_GLOB", "~/Library/Application Support/Claud
 PLISTS = _path("TOOL_CHECK_PLISTS", "~/Library/LaunchAgents")
 DEFAULT_TIMEOUT = 60
 GRACE = 15 * 60  # a cron slot this recent may still be running or just starting
+WINDOW = 24 * 3600  # tool-check runs daily, so every run in the last day gets checked, not only the latest
 ERROR_WORDS = re.compile(r"error|fail|not found|no such|denied|invalid|usage|exception", re.I)
 
 ENV = dict(os.environ)
@@ -280,6 +282,10 @@ def cron_last_slot(expr, limit):
     return None
 
 
+def one_line(err):
+    return str(err).replace("\n", " ")[:120]
+
+
 def task_checks():
     now = now_epoch()
     files = sorted(glob.glob(TASKS_GLOB))
@@ -293,13 +299,13 @@ def task_checks():
         except (OSError, ValueError, KeyError, TypeError) as e:
             results.append(Result("Desktop task", path, False, "unreadable: %s: %s" % (type(e).__name__, e)))
             continue
-        latest = {}  # task id -> newest run record
+        runs = collections.defaultdict(list)  # task id -> its run records
         for rec_path in glob.glob(os.path.join(os.path.dirname(path), "local_*.json")):
             try:
                 with open(rec_path, encoding="utf-8") as f:
                     rec = json.load(f)
-                if rec.get("scheduledTaskId") and rec.get("createdAt", 0) >= latest.get(rec["scheduledTaskId"], {}).get("createdAt", 0):
-                    latest[rec["scheduledTaskId"]] = rec
+                if rec.get("scheduledTaskId"):
+                    runs[rec["scheduledTaskId"]].append(rec)
             except (OSError, ValueError, AttributeError):
                 pass  # an unrelated, unreadable session record; the tasks file itself was read fine
         for t in tasks:
@@ -320,12 +326,18 @@ def task_checks():
                 results.append(Result("Desktop task", name, False, "cannot read schedule: %s" % e))
                 continue
             created = t.get("createdAt", 0) / 1000.0
-            err = latest.get(name, {}).get("error")
+            task_runs = sorted(runs[name], key=lambda r: r.get("createdAt", 0))
+            recent = [r for r in task_runs if now - WINDOW <= r.get("createdAt", 0) / 1000.0 <= now]
+            failed = [r for r in recent if r.get("error")]
+            err = task_runs[-1].get("error") if task_runs else None
             if err:
-                results.append(Result("Desktop task", name, False, "latest run failed: %s" % str(err).replace("\n", " ")[:120], sched))
+                results.append(Result("Desktop task", name, False, "latest run failed: %s" % one_line(err), sched))
             elif slot and (last or created) < slot - 30 and created < slot:
                 when = time.strftime("%a %b %d %H:%M", time.localtime(slot))
                 results.append(Result("Desktop task", name, False, "missed its %s run (%s)" % (when, sched), sched))
+            elif failed:
+                results.append(Result("Desktop task", name, False, "%d of %d runs in the last 24h failed, latest: %s"
+                                      % (len(failed), len(recent), one_line(failed[-1]["error"])), sched))
             else:
                 results.append(Result("Desktop task", name, True))
     return results

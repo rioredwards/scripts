@@ -188,16 +188,21 @@ class RunnerTests(unittest.TestCase):
             dict(base, id="off", enabled=False, lastScheduledFor="2026-01-01T09:00:00.000Z"),
             dict(base, id="bad-cron", cronExpression="nonsense"),
             dict(base, id="brand-new", createdAt=int(utc("2026-10-14T09:30:00") * 1000)),
+            dict(base, id="limit-hit", lastScheduledFor="2026-10-14T09:00:00.000Z"),
         ], runs=[
             {"scheduledTaskId": "errored", "createdAt": 1, "error": "old failure, superseded"},
             {"scheduledTaskId": "errored", "createdAt": 2, "error": "session crashed\nbadly"},
             {"scheduledTaskId": "on-time", "createdAt": 3},
+            {"scheduledTaskId": "on-time", "createdAt": 0, "error": "older than a day"},
+            {"scheduledTaskId": "limit-hit", "createdAt": int(utc("2026-10-13T15:00:00") * 1000), "error": "You've hit your 5-hour limit"},
+            {"scheduledTaskId": "limit-hit", "createdAt": int(utc("2026-10-14T09:07:00") * 1000)},
         ])
         p, _ = self.run_tool()
         out = p.stdout
         self.assertIn("BROKE Desktop task missed: missed its Wed Oct 14 09:00 run", out)
         self.assertIn("BROKE Desktop task errored: latest run failed: session crashed badly", out)
         self.assertIn("BROKE Desktop task bad-cron: cannot read schedule", out)
+        self.assertIn("BROKE Desktop task limit-hit: 1 of 2 runs in the last 24h failed, latest: You've hit your 5-hour limit", out)
         for fine in ("on-time", "off", "brand-new"):
             self.assertNotIn("BROKE Desktop task %s" % fine, out)
 
