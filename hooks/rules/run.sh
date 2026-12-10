@@ -46,6 +46,7 @@ if [ "$KIND" = "tool" ]; then
       else . end;
     .tool_input
     | if $tool == "Edit" and type == "object" then del(.old_string)
+      elif $tool == "MultiEdit" and type == "object" then del(.edits[]?.old_string)
       elif ($tool | test("(^|[._])apply_patch$")) then
         if type == "object" then
           if has("input") then .input |= patch

@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""system-health: the daily machine check, run by launchd. No model call, no agent.
+
+Planned in agent-skills issue 124 (a daily script that tells Rio about low disk, heavy processes, old
+sessions and costly frequent jobs). This is its skeleton plus its first check; later checks are added
+to CHECKS below, one function each. Each check returns the one plain line it wants Rio to see, or None
+when there is nothing to say (silent when healthy). A check that cannot run raises, and the run exits 1
+after the other checks have still run (fail loud, no fallbacks; tool-check watches the exit code).
+
+Checks:
+  overdue-review  notes with a past or due `review: YYYY-MM-DD` in agent files, found by the grumbo
+                  script overdue-review.sh (searches hidden and git-ignored files, skips worktree
+                  copies). Trials and temporary text carry a review date so they cannot become
+                  permanent unnoticed; this is the daily look. When N > 0 it writes one PM inbox line:
+                  "<N> notes past their review date: <first 3 file:line>". Facts only; Rio decides.
+
+Runs from launchd (com.rioredwards.system-health) on the Mac Mini, daily at 03:05 local time.
+The line lands in the PM inbox (~/dev/project-manager/inbox/), which Rio's Day reads on the next PM run.
+
+Usage:
+  system-health            run every check, write inbox lines
+  system-health --dry-run  run every check, print the lines, write nothing
+
+Files: log ~/Library/Logs/system-health/system-health.log (trimmed to the newest 200 lines);
+stderr of the last launchd run in ~/Library/Logs/system-health/stderr.log (overwritten each run). A dry run writes no file.
+Exit 0 every check ran, 1 a check or an inbox write failed.
+Env overrides (tests): SYSTEM_HEALTH_LOG, SYSTEM_HEALTH_OVERDUE_CMD and SYSTEM_HEALTH_INBOX_CMD
+(whitespace-separated commands; the inbox source, `status` and the line are appended to the latter).
+"""
+import argparse
+import os
+import re
+import shlex
+import subprocess
+import sys
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path.home()
+LOG = Path(os.environ.get("SYSTEM_HEALTH_LOG", HOME / "Library/Logs/system-health/system-health.log"))
+LOG_KEEP = 200
+DRY_RUN = False
+OVERDUE_CMD = shlex.split(os.environ.get(
+    "SYSTEM_HEALTH_OVERDUE_CMD",
+    f"{HOME}/dev/agent-skills/plugins/utils/skills/grumbo/scripts/overdue-review.sh",
+))
+INBOX_CMD = shlex.split(os.environ.get(
+    "SYSTEM_HEALTH_INBOX_CMD", f"{HOME}/dev/project-manager/scripts/pm_inbox.py add"
+))
+OVERDUE_TIMEOUT = 120
+OVERDUE_LINE = re.compile(r"^(.+?:\d+): \d{4}-\d{2}-\d{2} \|")
+OVERDUE_COUNT = re.compile(r"^overdue-review: (\d+) overdue$")
+
+
+def log(msg: str) -> None:
+    line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} {msg}"
+    print(line, file=sys.stderr if msg.startswith("FAIL") else sys.stdout, flush=True)
+    if DRY_RUN:
+        return
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a") as f:
+        f.write(line + "\n")
+    lines = LOG.read_text().splitlines()
+    if len(lines) > LOG_KEEP * 2:
+        LOG.write_text("\n".join(lines[-LOG_KEEP:]) + "\n")
+
+
+def check_overdue_review() -> tuple[str, str] | None:
+    """Returns (inbox source, line) when N > 0, None when 0. Raises if the script cannot run."""
+    p = subprocess.run(OVERDUE_CMD, capture_output=True, text=True, timeout=OVERDUE_TIMEOUT)
+    if p.returncode != 0:
+        raise RuntimeError(f"overdue-review exited {p.returncode}: {(p.stderr or p.stdout).strip()[:300]}")
+    lines = p.stdout.splitlines()
+    m = OVERDUE_COUNT.match(lines[-1]) if lines else None
+    if not m:
+        raise RuntimeError(f"overdue-review gave no count line: {p.stdout[-300:]!r}")
+    n = int(m.group(1))
+    spots = []
+    for ln in lines[:-1]:
+        hit = OVERDUE_LINE.match(ln)
+        if not hit:
+            raise RuntimeError(f"unreadable overdue-review line: {ln[:200]!r}")
+        spots.append(hit.group(1))
+    if len(spots) != n:
+        raise RuntimeError(f"overdue-review said {n} but listed {len(spots)}")
+    if n == 0:
+        return None
+    return "overdue-review", f"{n} notes past their review date: {', '.join(spots[:3])}"
+
+
+CHECKS = [("overdue-review", check_overdue_review)]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Daily machine check; writes PM inbox lines when something needs Rio.")
+    ap.add_argument("--dry-run", action="store_true", help="run the checks, print the lines, write nothing")
+    args = ap.parse_args()
+    global DRY_RUN
+    DRY_RUN = args.dry_run
+    failed = False
+    for name, fn in CHECKS:
+        try:
+            result = fn()
+        except Exception as e:
+            log(f"FAIL {name}: {e}")
+            if not isinstance(e, RuntimeError):
+                log(traceback.format_exc().strip())
+            failed = True
+            continue
+        if result is None:
+            log(f"ok {name}: nothing to report")
+            continue
+        source, line = result
+        if args.dry_run:
+            log(f"dry-run {name}: would write: {line}")
+            continue
+        p = subprocess.run(INBOX_CMD + [source, "status", line], capture_output=True, text=True, timeout=60)
+        if p.returncode != 0:
+            log(f"FAIL {name}: inbox write exited {p.returncode}: {(p.stderr or p.stdout).strip()[:300]}")
+            failed = True
+        else:
+            log(f"wrote {name}: {line}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:
+        # Anything unexpected: keep it in the bounded log, show it on stderr (launchd keeps the last run's), exit 1.
+        err = traceback.format_exc().strip().splitlines()[-12:]
+        sys.stderr.write("\n".join(err) + "\n")
+        if not DRY_RUN:
+            try:
+                log("FAIL unexpected: " + " | ".join(err[-3:]))
+            except OSError:
+                pass
+        sys.exit(1)

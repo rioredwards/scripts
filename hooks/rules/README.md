@@ -16,7 +16,7 @@ Every field. There is nothing else.
 | `on` | `tool` \| `response` | When it is checked. |
 | `match.tool` | regex | `on: tool` only. Matches the tool name (`Bash`, `Edit`, …). |
 | `match.input` | regex | `on: tool` only. Matches `tool_input.command`, else the whole input as JSON. |
-| `match.content` | regex | Tool only. Whole input, excluding Edit old_string and patch removal/context lines. |
+| `match.content` | regex | Tool only. Whole input, excluding Edit/MultiEdit old_string and patch removal/context lines. |
 | `match.text` | regex | `on: response` only. Matches the final reply. |
 | `scope` | `all` | Optional, response-only. Also enforce on retries and delegates. |
 | `unless` | regex | Optional escape hatch. Matches the same subject → rule skipped. |

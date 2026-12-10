@@ -585,6 +585,48 @@ class RulesTests(unittest.TestCase):
                 self.assertNotIn("Mac Mini", self.run_hook("tool", {"tool_name": "Bash", "tool_input": {"command": cmd}}).stdout)
         self.assertNotIn("Mac Mini", self.run_hook("tool", {"tool_name": "Write", "tool_input": {"file_path": "/x/notes.md", "content": "crontab -e"}}).stdout)
 
+    def test_trial_text_in_agent_files_needs_a_review_date(self):
+        """A trial/temporary line added to an agent file without `review: DATE` gets a reminder; with a date, or elsewhere, it stays quiet."""
+        home = "/Users/x"
+        def edit(path, new):
+            return ("Edit", {"file_path": path, "old_string": "a", "new_string": new})
+        reminded = [
+            edit(home + "/dev/agent-skills/DESIGN.md", "Current routing experiment: explicit only."),
+            edit(home + "/.dotfiles/.agents/AGENTS.md", "Use X for now."),
+            edit(home + "/dev/p/AGENTS.md", "A pilot of the new flow."),
+            edit(home + "/dev/p/plugins/u/skills/s/SKILL.md", "Temporary shortcut: skip the check."),
+            edit(home + "/dev/p/README.md", "Trial: run it for a bit."),
+            edit(home + "/scripts/hooks/rules/rules.json", "temporarily off"),
+            edit(home + "/dev/p/automations/job.md", "Trial of a second builder."),
+            ("Write", {"file_path": home + "/dev/p/HARD_RULES.md", "content": "Temporary rule."}),
+            ("Write", {"file_path": "AGENTS.md", "content": "Temporary rule."}),
+            edit("./SKILL.md", "A pilot."),
+            edit("automations/job.md", "Only for now."),
+            ("MultiEdit", {"file_path": home + "/dev/p/AGENTS.md", "edits": [{"old_string": "a", "new_string": "A pilot."}]}),
+            ("apply_patch", {"input": "*** Begin Patch\n*** Update File: " + home + "/dev/p/CLAUDE.md\n@@\n+This is a pilot.\n*** End Patch"}),
+            ("apply_patch", "*** Begin Patch\n*** Update File: " + home + "/dev/p/SKILL.md\n@@\n+Only for now.\n*** End Patch"),
+        ]
+        quiet = [
+            edit(home + "/dev/p/AGENTS.md", "Pilot. review: 2026-12-20, keep if it holds."),
+            edit(home + "/dev/p/AGENTS.md", "Spike (review:2026-12-20). Temporary."),
+            edit(home + "/dev/p/AGENTS.md", "Ordinary durable rule."),
+            edit(home + "/dev/p/notes.md", "A trial for now."),
+            edit("notes/AGENTS.md.bak", "A pilot."),
+            ("MultiEdit", {"file_path": home + "/dev/p/AGENTS.md", "edits": [{"old_string": "A pilot of it.", "new_string": "Done."}, {"old_string": "temporary", "new_string": "durable"}]}),
+            edit(home + "/dev/p/src/app.py", "# temporary pilot"),
+            ("Write", {"file_path": home + "/dev/p/README.md", "content": "Run it. Pilot. review: 2026-12-20"}),
+            ("apply_patch", {"input": "*** Begin Patch\n*** Update File: " + home + "/dev/p/CLAUDE.md\n@@\n-This is a pilot.\n+Done.\n*** End Patch"}),
+        ]
+        for tool, inp in reminded:
+            with self.subTest(reminded=inp):
+                out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp}).stdout
+                self.assertIn("trial-needs-review-date", out)
+                self.assertNotIn('"deny"', out)
+        for tool, inp in quiet:
+            with self.subTest(quiet=inp):
+                out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp}).stdout
+                self.assertNotIn("trial-needs-review-date", out)
+
     def test_piped_git_push_is_blocked(self):
         """A pipe turns a refused push into exit 0; unpiped or pipefail pushes pass."""
         blocked = [
