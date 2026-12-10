@@ -16,6 +16,7 @@ Every field. There is nothing else.
 | `on` | `tool` \| `response` | When it is checked. |
 | `match.tool` | regex | `on: tool` only. Matches the tool name (`Bash`, `Edit`, …). |
 | `match.input` | regex | `on: tool` only. Matches `tool_input.command`, else the whole input as JSON. |
+| `match.path` | regex | `on: tool` only. Matches each file path a write touches (Edit/Write/MultiEdit/NotebookEdit `file_path`/`notebook_path`; apply_patch `*** Add/Update/Delete File:` and `*** Move to:` headers). Reads and shell commands have no path, so the rule stays quiet. Replaces a per-rule tool regex for file rules. |
 | `match.content` | regex | Tool only. Whole input, excluding Edit/MultiEdit old_string and patch removal/context lines. |
 | `match.text` | regex | `on: response` only. Matches the final reply. |
 | `scope` | `all` | Optional, response-only. Also enforce on retries and delegates. |
@@ -62,9 +63,14 @@ block a stop, so it would match rules and let the reply through anyway.
   ~50ms of that, every time. `sh` + `jq` is ~5ms. The typed-schema benefit Rio
   wanted from zod is delivered by `validate.sh` + this table instead.
 - **Replaced:** `rm-guard.sh` (now in `archive/`).
-- **Not replaced:** `issue-skill-guard.sh` and `loop-reminder.sh` need per-session
-  state (marker files, throttles) that this schema has no way to express. If the
-  pilot survives, that is the first thing to add.
+- **Once per context.** A `remind` on a tool fires once per session, per agent
+  (main or subagent id), per rule, then stays quiet. Markers are files at
+  `$AGENT_RULES_STATE_DIR` (default `/tmp`)`/agent-rules-<session>-<agent|main>/<rule-id>`.
+  `compact-reanchor.sh` clears the session's markers on compaction (Claude and Codex),
+  so reminders return. `deny` always fires. A missing or odd session id, or a marker
+  write failure, means the rule fires every time. Parallel calls may both fire.
+- **Not replaced:** `issue-skill-guard.sh` and `loop-reminder.sh` have their own
+  gating logic.
 
 ## Em dashes
 

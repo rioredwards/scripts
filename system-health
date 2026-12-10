@@ -14,6 +14,20 @@ Checks:
                   permanent unnoticed; this is the daily look. When N > 0 it writes one PM inbox line:
                   "<N> notes past their review date: <first 3 file:line>". Facts only; Rio decides.
 
+  hook-noise      weekly (not daily: it skips itself unless 7 days passed since its last run, state file
+                  ~/.local/state/system-health/hook-noise.last, advanced only after a successful run).
+                  Reads the hook log (~/.local/state/agent-hooks/hooks.jsonl and hooks.jsonl.1) rows of
+                  rules/run.sh and writes one inbox line when a threshold is crossed:
+                    repeats     reminders still repeating in a session: at least 3 (session, agent, rule)
+                                groups where one reminder fired 3 or more times, in the last 7 days. Only
+                                rows with an `agent` key count (rows from before once-per-context do not).
+                    high-rate   a rule firing 5 or more times per session on average over at least 3
+                                sessions, in the last 7 days (denies and stop blocks included).
+                    never-fired rules in rules.json (remind rules only; denies are safety nets that
+                                should rarely fire) with no fire in the last 30 days. Judged only when
+                                the log spans 28 days or more, and only from this Mac's log.
+                  Torn log lines (two writers colliding) are skipped.
+
 Runs from launchd (com.rioredwards.system-health) on the Mac Mini, daily at 03:05 local time.
 The line lands in the PM inbox (~/dev/project-manager/inbox/), which Rio's Day reads on the next PM run.
 
@@ -24,19 +38,22 @@ Usage:
 Files: log ~/Library/Logs/system-health/system-health.log (trimmed to the newest 200 lines);
 stderr of the last launchd run in ~/Library/Logs/system-health/stderr.log (overwritten each run). A dry run writes no file.
 Exit 0 every check ran, 1 a check or an inbox write failed.
-Env overrides (tests): SYSTEM_HEALTH_LOG, SYSTEM_HEALTH_OVERDUE_CMD and SYSTEM_HEALTH_INBOX_CMD
+Env overrides (tests): SYSTEM_HEALTH_LOG, SYSTEM_HEALTH_STATE_DIR, SYSTEM_HEALTH_HOOKLOG_DIR, SYSTEM_HEALTH_RULES,
+SYSTEM_HEALTH_NOW (ISO timestamp), SYSTEM_HEALTH_OVERDUE_CMD and SYSTEM_HEALTH_INBOX_CMD
 (whitespace-separated commands; the inbox source, `status` and the line are appended to the latter).
 """
 from __future__ import annotations
 
 import argparse
+import collections
+import json
 import os
 import re
 import shlex
 import subprocess
 import sys
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HOME = Path.home()
@@ -50,6 +67,17 @@ OVERDUE_CMD = shlex.split(os.environ.get(
 INBOX_CMD = shlex.split(os.environ.get(
     "SYSTEM_HEALTH_INBOX_CMD", f"{HOME}/dev/project-manager/scripts/pm_inbox.py add"
 ))
+STATE_DIR = Path(os.environ.get("SYSTEM_HEALTH_STATE_DIR", HOME / ".local/state/system-health"))
+HOOKLOG_DIR = Path(os.environ.get("SYSTEM_HEALTH_HOOKLOG_DIR", HOME / ".local/state/agent-hooks"))
+RULES_JSON = Path(os.environ.get("SYSTEM_HEALTH_RULES", HOME / "scripts/hooks/rules/rules.json"))
+NOISE_EVERY_DAYS = 7
+NOISE_WINDOW_DAYS = 7
+NOISE_REPEAT_FIRES = 3      # one reminder fired this often in one (session, agent) ...
+NOISE_REPEAT_GROUPS = 3     # ... in at least this many groups
+NOISE_RATE_PER_SESSION = 5  # a rule averaging this many fires per session ...
+NOISE_RATE_SESSIONS = 3     # ... over at least this many sessions
+NEVER_FIRED_DAYS = 30
+NEVER_FIRED_MIN_SPAN_DAYS = 28
 OVERDUE_TIMEOUT = 120
 OVERDUE_LINE = re.compile(r"^(.+?:\d+): \d{4}-\d{2}-\d{2} \|")
 OVERDUE_COUNT = re.compile(r"^overdue-review: (\d+) overdue$")
@@ -91,7 +119,82 @@ def check_overdue_review() -> tuple[str, str] | None:
     return "overdue-review", f"{n} notes past their review date: {', '.join(spots[:3])}"
 
 
-CHECKS = [("overdue-review", check_overdue_review)]
+def _now() -> datetime:
+    raw = os.environ.get("SYSTEM_HEALTH_NOW")
+    return datetime.fromisoformat(raw.replace("Z", "+00:00")) if raw else datetime.now(timezone.utc)
+
+
+def _ts(raw: str) -> datetime:
+    return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+
+
+def check_hook_noise():
+    """Weekly. Returns None, or (source, line, commit) where commit() advances the weekly state file."""
+    state = STATE_DIR / "hook-noise.last"
+    now = _now()
+
+    def commit() -> None:
+        if DRY_RUN:
+            return
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        state.write_text(now.isoformat(timespec="seconds") + "\n")
+
+    if state.exists():
+        last = _ts(state.read_text().strip())
+        if now - last < timedelta(days=NOISE_EVERY_DAYS):
+            return None
+    rows = []
+    for name in ("hooks.jsonl.1", "hooks.jsonl"):
+        f = HOOKLOG_DIR / name
+        if not f.exists():
+            continue
+        for ln in f.read_text().splitlines():
+            try:
+                rows.append(json.loads(ln))
+            except ValueError:
+                continue  # torn line from two writers colliding
+    if not rows:
+        raise RuntimeError(f"no hook log rows under {HOOKLOG_DIR}")
+    span = now - min(_ts(r["ts"]) for r in rows)
+    week = now - timedelta(days=NOISE_WINDOW_DAYS)
+    month = now - timedelta(days=NEVER_FIRED_DAYS)
+    fires = []  # (ts, session, agent-or-None, rule id, was a reminder, row has agent key)
+    for r in rows:
+        if r.get("hook") != "rules/run.sh" or not r.get("session") or not r.get("rule"):
+            continue
+        reminder = r.get("decision") == "allow" and bool(r.get("nudged"))
+        for rid in r["rule"].split(","):
+            fires.append((_ts(r["ts"]), r["session"], r.get("agent"), rid.strip(), reminder, "agent" in r))
+    parts = []
+    groups = collections.Counter((s, a, rid) for t, s, a, rid, rem, has in fires if t >= week and rem and has)
+    repeating = [(k, n) for k, n in groups.items() if n >= NOISE_REPEAT_FIRES]
+    if len(repeating) >= NOISE_REPEAT_GROUPS:
+        by_rule = collections.Counter(k[2] for k, _ in repeating)
+        top = ", ".join(f"{r} x{c}" for r, c in by_rule.most_common(3))
+        parts.append(f"{len(repeating)} reminders repeating within a session ({top})")
+    per_rule = collections.defaultdict(lambda: [0, set()])
+    for t, s, a, rid, rem, has in fires:
+        if t >= week:
+            per_rule[rid][0] += 1
+            per_rule[rid][1].add(s)
+    loud = sorted(((n / len(ss), rid) for rid, (n, ss) in per_rule.items()
+                   if len(ss) >= NOISE_RATE_SESSIONS and n / len(ss) >= NOISE_RATE_PER_SESSION), reverse=True)
+    if loud:
+        parts.append("high fire rate: " + ", ".join(f"{rid} {avg:.0f}/session" for avg, rid in loud[:3]))
+    if span >= timedelta(days=NEVER_FIRED_MIN_SPAN_DAYS):
+        fired = {rid for t, s, a, rid, rem, has in fires if t >= month}
+        rules = json.loads(RULES_JSON.read_text())["rules"]
+        silent = [r["id"] for r in rules if r.get("do") != "deny" and r["id"] not in fired]
+        if silent:
+            parts.append(f"{len(silent)} rules never fired in {NEVER_FIRED_DAYS} days on this Mac, delete candidates "
+                         f"({', '.join(silent[:3])})")
+    if not parts:
+        commit()
+        return None
+    return "hook-noise", "Hook noise this week: " + "; ".join(parts), commit
+
+
+CHECKS = [("overdue-review", check_overdue_review), ("hook-noise", check_hook_noise)]
 
 
 def main() -> int:
@@ -113,7 +216,7 @@ def main() -> int:
         if result is None:
             log(f"ok {name}: nothing to report")
             continue
-        source, line = result
+        source, line, *rest = result
         if args.dry_run:
             log(f"dry-run {name}: would write: {line}")
             continue
@@ -123,6 +226,8 @@ def main() -> int:
             failed = True
         else:
             log(f"wrote {name}: {line}")
+            for commit in rest:
+                commit()
     return 1 if failed else 0
 
 

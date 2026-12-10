@@ -5,7 +5,8 @@
     "",
     "  on     'tool'     - checked before a tool runs  (Claude PreToolUse)",
     "         'response' - checked on the final reply   (Claude/Codex Stop)",
-    "  match  regexes. 'tool'/'input' for on=tool, 'text' for on=response.",
+    "  match  regexes. 'tool'/'input'/'content'/'path' for on=tool, 'text' for on=response.",
+    "         'path' matches any file the call writes (file tools and apply_patch).",
     "         Omitted keys match anything. All present keys must match.",
     "  unless regex escape hatch; matches -> rule is skipped this time.",
     "  do     'remind' - non-blocking nudge into the agent's context",
@@ -69,7 +70,7 @@
       "id": "no-hardcoded-home",
       "on": "tool",
       "match": {
-        "tool": "^(Write|Edit|NotebookEdit)$",
+        "path": ".",
         "input": "/Users/rio(redwards|edwards)/"
       },
       "do": "remind",
@@ -133,8 +134,7 @@
       "id": "system-changes-via-skill",
       "on": "tool",
       "match": {
-        "tool": "^(Edit|Write|NotebookEdit)$",
-        "content": "\"(file_path|notebook_path)\":\"[^\"]*((^|[^[:alnum:]_.-])(agent-skills|\\.dotfiles)/|hooks/rules/|\\.agents/AGENTS\\.md)"
+        "path": "((^|[^[:alnum:]_.-])(agent-skills|\\.dotfiles)/|hooks/rules/|\\.agents/AGENTS\\.md)"
       },
       "do": "remind",
       "text": "You are editing Rio's agentic system (skills, ledger, hooks, agent rules, dotfiles). All system changes go through the `utils:grumbo` skill, invoke it FIRST if you haven't since this session started or was last compacted (compaction drops its rules): it records intent in LEDGER.md, finds prior art, and owns publish + verify across both Macs."
@@ -173,8 +173,7 @@
       "id": "global-rules-placement",
       "on": "tool",
       "match": {
-        "tool": "^(Edit|Write|MultiEdit)$|(^|[._])apply_patch$",
-        "content": "(\"file_path\":\"|\\*\\*\\* (Update|Add) File: )/(Users|home)/[^/\"\\s]+/(\\.dotfiles/)?\\.(agents/AGENTS|claude/CLAUDE|codex/AGENTS)\\.md"
+        "path": "^/(Users|home)/[^/[:space:]]+/(\\.dotfiles/)?\\.(agents/AGENTS|claude/CLAUDE|codex/AGENTS)\\.md$"
       },
       "do": "remind",
       "text": "Global rules file: last resort, most rules belong elsewhere. Pick the layer first (utils:grumbo ref/implementation-routes.md): pattern trigger -> hook; one workflow -> that skill; one repo -> its AGENTS.md; unperceivable or late in long work -> hook-injected. Only judgment every task needs goes here, merged into an existing line (1,600-word cap)."
@@ -183,19 +182,27 @@
       "id": "trial-needs-review-date",
       "on": "tool",
       "match": {
-        "tool": "^(Edit|Write|MultiEdit)$|(^|[._])apply_patch$",
-        "content": "(?si)^(?=.*(file_path\":\"|\\*\\*\\* (Update|Add) File: )([^\"\\\\\\n]*/)?((AGENTS|CLAUDE|SKILL|DESIGN|README|HARD_RULES)\\.md|rules\\.json|automations/[^\"\\\\\\n]*)([\"\\\\\\n]|$))(?=.*\\b(trial|pilot|experiment(s|al)?|for a bit|for now|temporar(y|ily))\\b)"
+        "path": "(^|/)((AGENTS|CLAUDE|SKILL|DESIGN|README|HARD_RULES)\\.md|rules\\.json)$|(^|/)automations/",
+        "content": "(?i)\\b(trial|pilot|experiment(s|al)?|for a bit|for now|temporar(y|ily))\\b"
       },
       "unless": "review: ?20[0-9]{2}-[0-9]{2}-[0-9]{2}",
       "do": "remind",
       "text": "This edit to an agent file adds trial, pilot, experiment or temporary text with no `review: YYYY-MM-DD`. Trial or temporary text needs `review: YYYY-MM-DD` and its deciding test in the same edit, or it silently becomes permanent. Add both, or reword if it is not a trial."
     },
     {
+      "id": "instruction-file-reminder",
+      "on": "tool",
+      "match": {
+        "path": "(?:^|/)(?:(?:(?:AGENTS|CLAUDE|SKILL|GEMINI|HARD_RULES|GOALS|GARDEN|PLAYBOOK|DOC_STYLE)(?:\\.local)?\\.md|\\.cursorrules)$|(?:\\.agents|\\.claude|\\.codex|\\.cursor)/(?:agents|commands|rules|prompts)/.+\\.mdc?$|skills/.+/refs?/.+\\.md$|skills/.+/references/.+\\.md$|agent-skills/automations/[^/]+\\.md$|\\.claude/projects/[^/]+/memory/[^/]+\\.md$|\\.codex/automations/[^/]+/(?:automation\\.toml|memory\\.md)$)"
+      },
+      "do": "remind",
+      "text": "Agent instruction file: every line must earn its keep. The next reader has no history. When something changes, delete what is obsolete instead of adding a rule against it. Write rules at the general level, not around today's case."
+    },
+    {
       "id": "no-editing-plugin-snapshots",
       "on": "tool",
       "match": {
-        "tool": "^(Edit|Write|NotebookEdit)$",
-        "content": "\"(file_path|notebook_path)\":\"[^\"]*\\.claude/(remote/plugins|plugins/cache)/"
+        "path": "\\.claude/(remote/plugins|plugins/cache)/"
       },
       "do": "deny",
       "text": "Installed plugins are read-only snapshots; edits there vanish on the next `claude plugin update` and never reach the other Mac. Edit the source in `~/dev/agent-skills/plugins/<plugin>/...` instead, then publish per agent-skills README.md#conventions (bump version, push, update on both Macs)."
@@ -264,8 +271,7 @@
       "id": "automations-on-mini-plist",
       "on": "tool",
       "match": {
-        "tool": "^(Write|Edit|MultiEdit|apply_patch)$",
-        "content": "LaunchAgents/[^\"[:space:]]*\\.plist"
+        "path": "LaunchAgents/[^[:space:]]*\\.plist$"
       },
       "do": "remind",
       "text": "Rio's automations (launchd, cron, scheduled tasks) run on the Mac Mini, and desktop scheduled tasks land in the app hosting this session. Check the `Machine:` line in your context first; on the MacBook, install it on the Mini over `ssh mini` instead. Nudge, not a block."
@@ -306,7 +312,7 @@
       "id": "no-handmade-svg",
       "on": "tool",
       "match": {
-        "tool": "^(Write|Edit|NotebookEdit)$",
+        "path": ".",
         "input": "(?i)<svg\\b|<path[[:space:]]+[^>]*\\bd=\"[MmLlCcZz]"
       },
       "do": "remind",
@@ -467,8 +473,7 @@
       "id": "tooling-must-still-run",
       "on": "tool",
       "match": {
-        "tool": "^(Edit|Write|NotebookEdit)$",
-        "content": "(/Users/[^/]+|~|\\$HOME)/(scripts|tools|\\.dotfiles)/"
+        "path": "(/Users/[^/]+|~|\\$HOME)/(scripts|tools|\\.dotfiles)/"
       },
       "unless": "(^|[^[:alnum:]_.-])agent-skills/|hooks/rules/|\\.agents/AGENTS\\.md",
       "do": "remind",
@@ -576,8 +581,7 @@
         ]
       },
       "match": {
-        "tool": "^(Edit|Write|MultiEdit|NotebookEdit)$|(^|[._])apply_patch$",
-        "content": "\"(file_path|notebook_path)\":\"[^\"]*(?:DENY_LIST\\.md|HARD_RULES\\.md|grumbo/ref/judge\\.md|agent-skills[^\"\\n]*/GOALS\\.md|project-manager[^\"\\n]*/GARDEN\\.md|/scripts/hooks/|\\.local/state/grumbo/|grumbo-gate|\\.config/agent-hooks/|/scripts/agent-knobs\\.json|/scripts/agent-toggle|/scripts/agent-hooks-env\\.sh)[^\"]*\"|\\*\\*\\* (Update|Add|Delete) File: [^\\n]*(?:DENY_LIST\\.md|HARD_RULES\\.md|grumbo/ref/judge\\.md|agent-skills[^\"\\n]*/GOALS\\.md|project-manager[^\"\\n]*/GARDEN\\.md|/scripts/hooks/|\\.local/state/grumbo/|grumbo-gate|\\.config/agent-hooks/|/scripts/agent-knobs\\.json|/scripts/agent-toggle|/scripts/agent-hooks-env\\.sh)"
+        "path": "(?:DENY_LIST\\.md|HARD_RULES\\.md|grumbo/ref/judge\\.md|agent-skills.*/GOALS\\.md|project-manager.*/GARDEN\\.md|/scripts/hooks/|\\.local/state/grumbo/|grumbo-gate|\\.config/agent-hooks/|/scripts/agent-knobs\\.json|/scripts/agent-toggle|/scripts/agent-hooks-env\\.sh)"
       },
       "do": "deny",
       "text": "BLOCKED: This session is unattended (attention: away), so you may not edit the hard rules (HARD_RULES.md in agent-skills or in project-manager), the judging rules (grumbo/ref/judge.md and project-manager GARDEN.md), GOALS.md, the guard rules or hooks, the grumbo gate and its state, or the knob files (hard rule 3, the referee: the judging rules, these rules, his budget limits and the 5-day switch; and hard rule 4, safety guards only get stricter on their own). Skip it and log one `pm_inbox.py add grumbo ask` line saying what you wanted changed and why. Rio's own sessions are not limited. This is an automated gate, not a denial from Rio."

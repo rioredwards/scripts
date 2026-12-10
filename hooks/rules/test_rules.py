@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent
@@ -32,8 +33,16 @@ def missing_files(home, rel_paths):
 
 
 class RulesTests(unittest.TestCase):
+    def setUp(self):
+        # Once-per-context markers go to a private dir, never the real /tmp ones.
+        self._state = tempfile.TemporaryDirectory()
+        self.addCleanup(self._state.cleanup)
+        self.state = self._state.name
+
     def run_hook(self, kind, payload, agent="claude", delegate=False, attention="foreground", **extra_env):
-        env = dict(os.environ, AGENT_RULES_FILE=str(ROOT / "rules.json"), AGENT_ATTENTION=attention, **extra_env)
+        env = dict(os.environ, AGENT_RULES_FILE=str(ROOT / "rules.json"), AGENT_ATTENTION=attention,
+                   AGENT_RULES_STATE_DIR=self.state)
+        env.update(extra_env)
         env.pop("AGENT_DELEGATE", None)
         if delegate:
             env["AGENT_DELEGATE"] = "1"
@@ -517,7 +526,7 @@ class RulesTests(unittest.TestCase):
 
     def test_patch_removal_and_context(self):
         patch = "*** Begin Patch\n*** Update File: example.txt\n@@\n-" + DASH + "\n+,\n unchanged " + DASH + "\n*** End Patch"
-        for data in (patch, {"input": patch}, {"patch": patch}):
+        for data in (patch, {"input": patch}, {"patch": patch}, {"command": patch}):
             result = self.run_hook("tool", {"tool_name": "apply_patch", "tool_input": data})
             self.assertEqual(result.returncode, 0)
             self.assertEqual(result.stdout, "")
@@ -1262,6 +1271,213 @@ class RulesTests(unittest.TestCase):
             for name, data in misses:
                 with self.subTest(agent=agent, miss=data):
                     self.assertNotIn("Global rules file", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
+    # --- once per context, match.path, instruction files (hook engine tracer) ---
+
+    HOME_X = "/Users/x"
+
+    def patch(self, path, added="+x", removed=""):
+        body = "".join("-" + l + "\n" for l in removed.splitlines()) + added + "\n"
+        return "*** Begin Patch\n*** Update File: " + path + "\n@@\n" + body + "*** End Patch"
+
+    def shapes(self, tool, path, added="+x", removed="", content="x"):
+        """Every payload shape that writes `path`: Claude file tools, Codex {command}/{input}/{patch}, a bare string."""
+        if tool == "Edit":
+            return [("Edit", {"file_path": path, "old_string": removed or "a", "new_string": added.lstrip("+")})]
+        if tool == "Write":
+            return [("Write", {"file_path": path, "content": added.lstrip("+")})]
+        patch = self.patch(path, added, removed)
+        return [("apply_patch", {"command": patch}), ("apply_patch", {"input": patch}),
+                ("apply_patch", {"patch": patch}), ("apply_patch", patch),
+                ("functions.apply_patch", {"command": patch})]
+
+    def all_shapes(self, path, added="+x", removed=""):
+        return (self.shapes("Edit", path, added, removed) + self.shapes("Write", path, added, removed)
+                + self.shapes("apply_patch", path, added, removed))
+
+    def call(self, name, data, session="s1", agent_id=None, agent="claude", **env):
+        payload = {"tool_name": name, "tool_input": data, "session_id": session}
+        if agent_id:
+            payload["agent_id"] = agent_id
+        return self.run_hook("tool", payload, agent, **env).stdout
+
+    def test_codex_patch_command_drops_removed_and_context_lines(self):
+        readme = self.HOME_X + "/dev/p/README.md"
+        for name, data in self.shapes("apply_patch", readme, added="+Done.", removed="This is a pilot " + DASH):
+            with self.subTest(shape=data):
+                self.assertEqual(self.call(name, data, session=""), "")
+        # An added em dash or trial line in the same Codex shape still fires.
+        name, data = self.shapes("apply_patch", readme, added="+a pilot " + DASH)[0]
+        self.assertIn('"deny"', self.call(name, data, session=""))
+
+    def test_reminders_fire_once_per_context(self):
+        edit = ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
+        self.assertIn("utils:grumbo", self.call(*edit))
+        self.assertEqual(self.call(*edit), "")  # (a) second identical call is quiet
+        other = self.call("Edit", {"file_path": "/Users/x/dev/agent-skills/DESIGN.md", "old_string": "a", "new_string": "b"})
+        self.assertEqual(other, "")  # same session, same rule
+        self.assertIn("utils:grumbo", self.call(*edit, session="s2"))  # another session
+        self.assertIn("utils:grumbo", self.call(*edit, agent_id="sub1"))  # (c) a subagent has its own context
+        self.assertEqual(self.call(*edit, agent_id="sub1"), "")
+        self.assertIn("utils:grumbo", self.call(*edit, agent="codex", session="s3"))
+        self.assertEqual(self.call(*edit, agent="codex", session="s3"), "")
+
+    def test_a_new_reminder_still_shows_when_an_old_one_is_marked(self):
+        system = self.call("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
+        self.assertIn("utils:grumbo", system)
+        self.assertNotIn("earn its keep", system)
+        other = self.call("Edit", {"file_path": "/Users/x/dev/app/AGENTS.md", "old_string": "a", "new_string": "b"})
+        self.assertIn("earn its keep", other)
+        both = self.call("Edit", {"file_path": "/Users/x/dev/agent-skills/skills/x/SKILL.md", "old_string": "a", "new_string": "b"})
+        self.assertEqual(both, "")  # both rules were already shown
+
+    def test_denies_always_fire(self):
+        deny = ("Write", {"file_path": "/tmp/x.txt", "content": "a " + DASH})
+        for _ in range(3):
+            self.assertIn('"deny"', self.call(*deny))
+        snap = ("Edit", {"file_path": "/Users/x/.claude/plugins/cache/p/SKILL.md", "old_string": "a", "new_string": "b"})
+        for _ in range(2):
+            self.assertIn('"deny"', self.call(*snap))
+
+    def test_compaction_clears_the_markers_in_both_harnesses(self):
+        edit = ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
+        for agent in ("claude", "codex"):
+            session = "compact-" + agent
+            self.assertIn("utils:grumbo", self.call(*edit, session=session, agent=agent))
+            self.assertIn("utils:grumbo", self.call(*edit, session=session, agent=agent, agent_id="sub"))
+            self.assertEqual(self.call(*edit, session=session, agent=agent), "")
+            other = self.call(*edit, session="keep-" + agent, agent=agent)
+            self.assertIn("utils:grumbo", other)
+            env = dict(os.environ, AGENT_RULES_STATE_DIR=self.state)
+            subprocess.run(["bash", str(ROOT.parent / "compact-reanchor.sh")], env=env, text=True, capture_output=True,
+                           input=json.dumps({"session_id": session, "hook_event_name": "SessionStart", "source": "compact"}))
+            self.assertIn("utils:grumbo", self.call(*edit, session=session, agent=agent))
+            self.assertIn("utils:grumbo", self.call(*edit, session=session, agent=agent, agent_id="sub"))
+            self.assertEqual(self.call(*edit, session="keep-" + agent, agent=agent), "")  # other sessions untouched
+
+    def test_compaction_clears_markers_for_delegates_too(self):
+        edit = ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
+        self.assertIn("utils:grumbo", self.call(*edit, session="deleg"))
+        subprocess.run(["bash", str(ROOT.parent / "compact-reanchor.sh")], text=True, capture_output=True,
+                       env=dict(os.environ, AGENT_RULES_STATE_DIR=self.state, AGENT_DELEGATE="1"),
+                       input=json.dumps({"session_id": "deleg"}))
+        self.assertIn("utils:grumbo", self.call(*edit, session="deleg"))
+
+    def test_marker_problems_fire_anyway(self):
+        edit = ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
+        not_a_dir = Path(self.state) / "file"
+        not_a_dir.write_text("x")
+        for state in ("/dev/null/nope", str(not_a_dir)):
+            for _ in range(2):
+                self.assertIn("utils:grumbo", self.call(*edit, AGENT_RULES_STATE_DIR=state))
+        for session in ("", "bad/id", "has space"):  # no usable id: no memory
+            for _ in range(2):
+                self.assertIn("utils:grumbo", self.call(*edit, session=session))
+
+    def test_stop_rules_are_not_once_per_context(self):
+        payload = {"last_assistant_message": "Done. I added a fallback so it never fails.", "session_id": "s1"}
+        for _ in range(2):
+            result = self.run_hook("response", payload)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("no-fallbacks", result.stderr)
+
+    PATH_RULES = (
+        # (rule text marker, tool-agnostic target path, quiet path, extra content for the write)
+        ("utils:grumbo", "/Users/x/dev/agent-skills/plugins/a/SKILL.md", "/Users/x/dev/app/src/a.ts", "+x"),
+        ("run it once the way he would", "/Users/x/scripts/foo", "/Users/x/dev/app/src/a.ts", "+x"),
+        ("hardcoded home path", "/Users/x/dev/app/a.ts", None, "+path = '/Users/rioredwards/x'"),
+        ("hand-drawn SVG", "/Users/x/dev/app/logo.html", None, "+<svg viewBox='0 0 1 1'></svg>"),
+        ("Global rules file", "/Users/x/.dotfiles/.agents/AGENTS.md", "/Users/x/dev/app/AGENTS.md", "+- x"),
+        ("Mac Mini", "/Users/x/Library/LaunchAgents/com.rio.job.plist", "/Users/x/dev/notes.md", "+x"),
+        ("review: YYYY-MM-DD", "/Users/x/dev/app/CLAUDE.md", "/Users/x/dev/app/notes.txt", "+a trial for now"),
+    )
+
+    def test_one_path_subject_covers_every_write_shape(self):
+        """Each migrated rule sees Edit, Write, and every Codex apply_patch shape (incl. code-mode resolved patches)."""
+        for marker, path, quiet, added in self.PATH_RULES:
+            for name, data in self.all_shapes(path, added):
+                with self.subTest(rule=marker, tool=name, shape=data):
+                    self.assertIn(marker, self.call(name, data, session=""))
+            if quiet:
+                for name, data in self.all_shapes(quiet, added):
+                    with self.subTest(rule=marker, quiet=quiet, tool=name):
+                        self.assertNotIn(marker, self.call(name, data, session=""))
+
+    def test_path_rules_ignore_reads_shell_and_removed_text(self):
+        read = ("Read", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md"})
+        self.assertEqual(self.call(*read, session=""), "")
+        shell = ("Bash", {"command": "cat /Users/x/dev/agent-skills/LEDGER.md"})
+        self.assertNotIn("utils:grumbo", self.call(*shell, session=""))
+        # Removing a hardcoded home path or hand-drawn svg is not writing one, in any Codex shape.
+        for marker, removed in (("hardcoded home path", "p = '/Users/rioredwards/x'"), ("hand-drawn SVG", "<svg></svg>")):
+            for name, data in self.shapes("apply_patch", "/Users/x/dev/app/a.ts", added="+ok", removed=removed):
+                with self.subTest(marker=marker, shape=data):
+                    self.assertNotIn(marker, self.call(name, data, session=""))
+        # A patch whose only hardcoded-home text is its own file header is not a hardcoded path in the file.
+        header_only = self.shapes("apply_patch", "/Users/rioredwards/dev/app/a.ts", added="+ok")
+        for name, data in header_only:
+            self.assertNotIn("hardcoded home path", self.call(name, data, session=""))
+        # Write to a file under /Users/rio... with clean content: the path is not content either.
+        self.assertNotIn("hardcoded home path", self.call("Write", {"file_path": "/Users/rioredwards/dev/a.ts", "content": "ok"}, session=""))
+
+    def test_multi_file_patch_sees_every_path_and_move(self):
+        patch = ("*** Begin Patch\n*** Update File: /Users/x/dev/app/a.ts\n@@\n+x\n"
+                 "*** Add File: /Users/x/dev/agent-skills/n.md\n+y\n*** Delete File: /Users/x/dev/app/old.ts\n"
+                 "*** Update File: /Users/x/dev/app/b.ts\n*** Move to: /Users/x/dev/agent-skills/c.ts\n*** End Patch")
+        self.assertIn("utils:grumbo", self.call("apply_patch", {"command": patch}, session=""))
+        patch2 = "*** Begin Patch\n*** Update File: /Users/x/dev/app/b.ts\n*** Move to: /Users/x/dev/app/AGENTS.md\n*** End Patch"
+        self.assertIn("earn its keep", self.call("apply_patch", patch2, session=""))
+
+    def test_unattended_protected_files_in_every_write_shape(self):
+        for rel in ("/dev/agent-skills/HARD_RULES.md", "/scripts/hooks/rules/rules.json", "/scripts/agent-knobs.json"):
+            for name, data in self.all_shapes("/Users/x" + rel):
+                with self.subTest(path=rel, tool=name):
+                    self.assertTrue(self.denied(name, data))
+                    self.assertFalse(self.denied(name, data, attention="foreground"))
+        for name, data in self.all_shapes("/Users/x/dev/app/a.ts"):
+            self.assertFalse(self.denied(name, data))
+
+    INSTRUCTION_FILES = (
+        "/Users/x/dev/app/AGENTS.md", "/Users/x/dev/app/CLAUDE.md", "/Users/x/dev/app/docs/AGENTS.md",
+        "/Users/x/dev/agent-skills/plugins/core/skills/loop/SKILL.md", "/Users/x/.claude/skills/x/SKILL.md",
+        "/Users/x/dev/agent-skills/plugins/core/skills/loop/ref/notes.md", "/Users/x/.codex/skills/x/references/y.md",
+        "/Users/x/.claude/agents/front-desk.md", "/Users/x/.claude/commands/ship.md", "/Users/x/.codex/prompts/a.md",
+        "/Users/x/.cursor/rules/a.mdc", "/Users/x/.cursorrules", "/Users/x/dev/p/GEMINI.md", "/Users/x/dev/agent-skills/HARD_RULES.md",
+        "/Users/x/dev/agent-skills/LEDGER.md-no", "/Users/x/dev/agent-skills/automations/overnight.md",
+        "/Users/x/.claude/projects/-Users-x/memory/m.md", "/Users/x/.codex/automations/a/automation.toml",
+        "/Users/x/dev/project-manager/PLAYBOOK.md", "AGENTS.md", ".claude/skills/x/SKILL.md",
+    )
+    NOT_INSTRUCTION_FILES = (
+        "/Users/x/dev/app/README.md", "/Users/x/scripts/hooks/rules/README.md", "/Users/x/dev/app/docs/notes.md",
+        "/Users/x/dev/app/src/agents.ts", "/Users/x/dev/app/AGENTS.md.bak", "/Users/x/dev/app/MYAGENTS.md",
+        "/Users/x/dev/app/skills.md", "/Users/x/dev/agent-skills/LEDGER.md", "/Users/x/dev/app/ref/notes.md",
+        "/Users/x/dev/app/CHANGELOG.md", "/Users/x/dev/app/.claude/settings.json",
+    )
+
+    def test_instruction_file_reminder_paths(self):
+        for path in self.INSTRUCTION_FILES:
+            if path.endswith("-no"):
+                continue
+            for name, data in self.all_shapes(path):
+                with self.subTest(path=path, tool=name):
+                    self.assertIn("earn its keep", self.call(name, data, session=""))
+        for path in self.NOT_INSTRUCTION_FILES:
+            for name, data in self.all_shapes(path):
+                with self.subTest(quiet=path, tool=name):
+                    self.assertNotIn("earn its keep", self.call(name, data, session=""))
+
+    def test_instruction_file_reminder_probes_fire_once_then_stay_quiet(self):
+        probes = (
+            ("Edit", {"file_path": "/Users/x/dev/some-repo/AGENTS.md", "old_string": "a", "new_string": "b"}),
+            ("apply_patch", {"command": self.patch("/Users/x/dev/some-repo/.claude/skills/x/SKILL.md")}),
+            ("Write", {"file_path": "/Users/x/dev/some-repo/.claude/skills/x/ref/detail.md", "content": "x"}),
+        )
+        for i, (name, data) in enumerate(probes):
+            with self.subTest(probe=data):
+                self.assertIn("earn its keep", self.call(name, data, session="probe%d" % i))
+                self.assertEqual(self.call(name, data, session="probe%d" % i), "")
+        plain = {"file_path": "/Users/x/dev/some-repo/docs/plain.md", "old_string": "a", "new_string": "b"}
+        self.assertEqual(self.call("Edit", plain, session="probe-plain"), "")
+
     # --- grumbo: unattended (attention=away) runs; see HARD_RULES.md in agent-skills ---
 
     def denied(self, tool, tool_input, attention="away"):

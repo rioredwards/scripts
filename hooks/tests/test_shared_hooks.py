@@ -279,5 +279,19 @@ class SharedHooks(unittest.TestCase):
         self.assertEqual(claude - claude_only, codex - codex_only)
 
 
+class HookLog(unittest.TestCase):
+    def test_stats_skip_sessionless_rows_and_the_log_records_the_agent(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / 'hooks.jsonl'
+            env = dict(os.environ, AGENT_HOOK_LOG=str(log))
+            for payload in ({'session_id': 's1', 'agent_id': 'sub1'}, {'session_id': 's1'}, {}):
+                subprocess.run(['bash', str(ROOT / 'hooks/lib/hooklog'), 'PreToolUse', "cat >/dev/null; echo not-json"],
+                               input=json.dumps(payload), text=True, capture_output=True, env=env)
+            rows = [json.loads(l) for l in log.read_text().splitlines()]
+            self.assertEqual([(r['session'], r['agent']) for r in rows], [('s1', 'sub1'), ('s1', None), (None, None)])
+            out = subprocess.run(['bash', str(ROOT / 'hooks/lib/hooklog-stats')], text=True, capture_output=True, env=env).stdout
+            self.assertIn('Total: 2 events', out)
+
+
 if __name__ == '__main__':
     unittest.main()

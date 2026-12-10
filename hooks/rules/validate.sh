@@ -39,8 +39,8 @@ errs="$(jq -r --slurpfile knobs "$KNOBS" '
                then err($id; "cannot deny a reply that already happened; use `remind`") else empty end),
             (if (.text // "") == "" then err($id; "missing text, the agent needs to be told what to do") else empty end),
             (if (.match | type) != "object" then err($id; "missing `match` object") else empty end),
-            (if .on == "tool" and ((.match.tool // "") == "") and ((.match.input // "") == "") and ((.match.content // "") == "")
-               then err($id; "on=tool needs match.tool, match.input, or match.content") else empty end),
+            (if .on == "tool" and ((.match.tool // "") == "") and ((.match.input // "") == "") and ((.match.content // "") == "") and ((.match.path // "") == "")
+               then err($id; "on=tool needs match.tool, match.input, match.content, or match.path") else empty end),
             (if has("when") then
                (.when.knob as $n | first($knobs[0].knobs[] | select(.name == $n and .session)) // null) as $k
                | if $k == null then err($id; "when.knob must name a session knob in agent-knobs.json")
@@ -49,6 +49,8 @@ errs="$(jq -r --slurpfile knobs "$KNOBS" '
                  then err($id; "when.in must list options of \(.when.knob): \($k.options | keys_unsorted | join(", "))")
                  else empty end
              else empty end),
+            (if .on == "response" and ((.match.path // "") != "")
+               then err($id; "match.path is on=tool only") else empty end),
             (if .on == "response" and ((.match.text // "") == "")
                then err($id; "on=response needs match.text") else empty end) ]
         | .[] ]
@@ -60,7 +62,7 @@ if [ -n "$errs" ]; then note "$errs"; fi
 # pattern that survives here is a pattern the runner can use.
 re_errs="$(
   jq -r '.rules[]? | .id as $i
-         | (.match.tool, .match.input, .match.content, .match.text, .unless)
+         | (.match.tool, .match.path, .match.input, .match.content, .match.text, .unless)
          | select(. != null and . != "") | $i + "\t" + .' "$RULES" \
   | while IFS="$(printf '\t')" read -r id re; do
       jq -n -e --arg re "$re" '"sample" | test($re) | true' >/dev/null 2>&1 \

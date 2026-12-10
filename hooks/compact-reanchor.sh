@@ -6,17 +6,22 @@
 # (marker /tmp/claude-loop-phase-<session_id>, written by loop-phase-tracker.sh), it also
 # restores the loop protocol the summary drops. SessionStart stdout is added to context.
 # Delegates report to an agent, not Rio: no output.
+# Also clears the session's once-per-context reminder markers (lib/rule-markers.sh), so tool
+# reminders return after compaction; this runs before the delegate exit because markers are
+# per context, not per audience.
 #
 # Fails open: no jq or malformed input → exit 0 with no output.
 set -uo pipefail
 
 command -v jq >/dev/null 2>&1 || exit 0
 . "$HOME/scripts/hooks/lib/delegate.sh"
+. "$HOME/scripts/hooks/lib/rule-markers.sh"
 
 INPUT="$(cat)"
-hook_is_delegate "$INPUT" && exit 0
 SID="$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)"
 [ -n "$SID" ] || exit 0
+rule_markers_clear "$SID"
+hook_is_delegate "$INPUT" && exit 0
 
 cat <<'EOF'
 📌 Context was just compacted, so this is long-running work. Rio's rule: big work needs his yes on

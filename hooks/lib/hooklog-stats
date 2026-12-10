@@ -21,7 +21,9 @@ MODE="${1:-summary}"
 files() { for f in "$1.1" "$1"; do if [ -r "$f" ]; then printf '%s\n' "$f"; fi; done; }
 
 # Concurrent appends can splice two records onto one line; skip those instead of dying.
-actions() { files "$LOG" | xargs cat 2>/dev/null | jq -R -c 'fromjson? // empty'; }
+# Rows with no session id are test runs, not agent work: skipped. (Quiet runs in runs.tsv carry no
+# session by design; they only feed fire counts and latency.)
+actions() { files "$LOG" | xargs cat 2>/dev/null | jq -R -c 'fromjson? // empty | select((.session // "") != "")'; }
 
 # Every run, as JSON: quiet TSV rows become records that did nothing.
 events() {

@@ -90,6 +90,8 @@ LINE="$(jq -nr \
       exit:    $code,
       ms:      $ms,
       session: ($p.session_id // null),
+      # Set inside a subagent, null for the main agent. Rows without this key predate it.
+      agent:   ($p.agent_id // null),
       cwd:     ($p.cwd // null),
       tool:    ($p.tool_name // null),
       # What the agent tried: the command, file edit, or reply the hook judged.
