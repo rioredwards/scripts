@@ -430,12 +430,16 @@ class RulesTests(unittest.TestCase):
             ("Bash", {"command": "grep -c x f; echo " + DASH + " > notes.md"}),
             ("Bash", {"command": "grep -l x f | xargs sed -i '' 's/a/" + DASH + "/'"}),
             ("Bash", {"command": "cat > f.md <<EOF\ngrep " + DASH + "\nEOF"}),
+            # A command substitution inside the grep arguments is its own command.
+            ("Bash", {"command": "grep \"$(echo " + DASH + " > notes.md)\" f"}),
+            ("Bash", {"command": "grep \"`echo " + DASH + " > notes.md`\" f"}),
         ]
         allowed = [
             # The em dash is only a grep pattern; the write in the same command has none.
             ("Bash", {"command": "sed -i '' 's/a/b/' f.md; grep -c '" + DASH + "' f.md"}),
             ("Bash", {"command": "cat a b > out.md && n=$(grep -c \"" + DASH + "\" out.md); echo $n"}),
             ("Bash", {"command": "sed -i '' 's/a/b/' f; if rg -q '" + DASH + "' f; then echo hit; fi"}),
+            ("Bash", {"command": "echo x > a.md; grep -rn '" + DASH + "' \"$DIR\" $(ls -d src)"}),
             ("Bash", {"command": "pwd", "description": DASH}),
             ("Bash", {"command": "echo " + DASH}),
             ("Bash", {"command": "grep -rn " + DASH + " src 2>/dev/null"}),
