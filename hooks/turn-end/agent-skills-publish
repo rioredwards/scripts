@@ -10,7 +10,8 @@
 # files this session wrote ship, when its turn ends.
 #
 # 1. Attribute: dirty repo files this session's transcript wrote (Claude
-#    Edit/Write/MultiEdit/NotebookEdit; Codex apply_patch file headers). Shell
+#    Edit/Write/MultiEdit/NotebookEdit; Codex apply_patch file headers), plus
+#    EXPERIMENTS.md when the turn ran `grumbo-gate experiment --change`. Other shell
 #    writes (sed -i, >) are not attributed and stay for their session to ship.
 # 2. Bump each touched plugin's patch version (unless already bumped), validate,
 #    commit only those files, push.
@@ -92,16 +93,22 @@ touched() { # agent transcript [checkout] -> checkout-relative paths its own too
     claude)
       jq -r 'select(.type=="assistant") | .message.content[]?
         | select(.type=="tool_use" and (.name|IN("Edit","Write","MultiEdit","NotebookEdit")))
-        | .input.file_path // .input.notebook_path // empty' "$transcript" 2>/dev/null || true ;;
+        | .input.file_path // .input.notebook_path // empty' "$transcript" 2>/dev/null || true
+      # `grumbo-gate experiment --change` writes EXPERIMENTS.md from the shell; the row is this turn's.
+      jq -r 'select(.type=="assistant") | .message.content[]?
+        | select(.type=="tool_use" and .name=="Bash"
+          and ((.input.command // "") | test("grumbo-gate[^\n]*experiment[^\n]*--change")))
+        | "EXPERIMENT_LOG"' "$transcript" 2>/dev/null || true ;;
     codex) # apply_patch, called directly or from an exec script, here or in a subagent
       # (Codex subagents fire no Stop; their rollouts name the parent thread).
       codex_rollouts "$transcript" | while IFS= read -r r; do
         jq -r 'select(.type=="response_item") | .payload
           | select(.name=="apply_patch" or .name=="exec") | (.input // .arguments // empty)' "$r" 2>/dev/null
       done |
-        grep -o '\*\*\* \(Update\|Add\|Delete\) File: [^\\"]*\|\*\*\* Move to: [^\\"]*' |
-        sed 's/^\*\*\* [A-Za-z ]*: //' || true ;;
+        grep -o '\*\*\* \(Update\|Add\|Delete\) File: [^\\"]*\|\*\*\* Move to: [^\\"]*\|grumbo-gate[^\\"]* experiment [^\\"]*--change' |
+        sed -e 's/^\*\*\* [A-Za-z ]*: //' -e 's/^grumbo-gate.*/EXPERIMENT_LOG/' || true ;;
   esac | sed "s|^~/|$HOME/|" | while IFS= read -r p; do
+    if [ "$p" = EXPERIMENT_LOG ]; then printf '%s\n' EXPERIMENTS.md; continue; fi
     case "$p" in "$root"/*) printf '%s\n' "${p#"$root"/}" ;; esac
     # check-ledger.sh --coverage regenerates GOALS.md's coverage block from the ledger.
     if [ "$p" = "$root/LEDGER.md" ]; then printf '%s\n' GOALS.md; fi

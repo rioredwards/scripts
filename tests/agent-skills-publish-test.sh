@@ -26,6 +26,23 @@ cat >"$tmp/claude.jsonl" <<J
 J
 check "claude attribution" "$("$P" --touched claude "$tmp/claude.jsonl" | tr '\n' ' ')" "GOALS.md LEDGER.md mine.md "
 
+# A logged grumbo experiment (a shell write) attributes EXPERIMENTS.md; --help or a mention does not.
+cat >"$tmp/claude-exp.jsonl" <<'J'
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cd ~/dev/agent-skills && plugins/utils/skills/grumbo/scripts/grumbo-gate experiment --change \"x\" --kept"}}]}}
+J
+cat >"$tmp/claude-help.jsonl" <<'J'
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"plugins/utils/skills/grumbo/scripts/grumbo-gate experiment --help"}}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"run grumbo-gate experiment --change later"}]}}
+J
+check "claude experiment row" "$("$P" --touched claude "$tmp/claude-exp.jsonl" | tr '\n' ' ')" "EXPERIMENTS.md "
+check "claude experiment help" "$("$P" --touched claude "$tmp/claude-help.jsonl" | tr '\n' ' ')" ""
+mkdir -p "$tmp/codex-exp/2026/12/09"
+cat >"$tmp/codex-exp/2026/12/09/rollout-exp.jsonl" <<'J'
+{"type":"session_meta","payload":{"id":"exp-1"}}
+{"type":"response_item","payload":{"name":"exec","input":"tools.exec_command({\"cmd\":\"scripts/grumbo-gate experiment --change \\\"x\\\" --kept\"})"}}
+J
+check "codex experiment row" "$("$P" --touched codex "$tmp/codex-exp/2026/12/09/rollout-exp.jsonl" | tr '\n' ' ')" "EXPERIMENTS.md "
+
 # Codex: apply_patch headers in the root, child and grandchild; only metadata establishes parentage.
 rollouts="$tmp/codex/2026/11"
 mkdir -p "$rollouts/16" "$rollouts/17"
