@@ -29,9 +29,9 @@ check "worker write outside" 0 '{"agent_id":"a3","agent_type":"core:investigator
 check "empty agent_id is the desk" 2 '{"agent_id":"","agent_type":"front-desk","tool_name":"Read","tool_input":{"file_path":"/etc/hosts"}}'
 check "bad payload blocks" 2 '{bad'
 # symlinks and lookalike cwd (scratch dir; links removed after)
-tmp=$(mktemp -d); ln -s /etc/hosts "$dir/.tl-out"; ln -s "$sys/state.md" "$dir/.tl-sib"
+tmp=$(mktemp -d); ln -s /etc/hosts "$dir/.tl-out"; touch "$sys/.tl-target"; ln -s "$sys/.tl-target" "$dir/.tl-sib"
 ln -s "$tmp/nope" "$dir/.tl-dangle"; ln -s "$sys/nope-xyz" "$dir/.tl-dangle-sib"
-trap 'rm -f "$dir/.tl-out" "$dir/.tl-sib" "$dir/.tl-dangle" "$dir/.tl-dangle-sib"; rm -rf "$tmp"' EXIT
+trap 'rm -f "$sys/.tl-target" "$dir/.tl-out" "$dir/.tl-sib" "$dir/.tl-dangle" "$dir/.tl-dangle-sib"; rm -rf "$tmp"' EXIT
 check "symlink out of desk read" 2 "{\"cwd\":\"$dir\",\"agent_type\":\"front-desk\",\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"$dir/.tl-out\"}}"
 check "symlink to sibling write" 2 "{\"cwd\":\"$dir\",\"agent_type\":\"front-desk\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$dir/.tl-sib\"}}"
 check "dangling symlink write" 2 "{\"cwd\":\"$dir\",\"agent_type\":\"front-desk\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$dir/.tl-dangle\"}}"
