@@ -124,6 +124,9 @@ class RulesTests(unittest.TestCase):
     def test_grumbo_case_bank_only_through_the_tool(self):
         bank = "$HOME/.local/state/grumbo-cases"
         denied = (
+            ("Bash", {"command": 'cat ~/.local/state/*/hidden/example'}),
+            ("Bash", {"command": 'cat ~/.local/state/grumbo-c*/hidden/example'}),
+            ("Bash", {"command": 'cat ~/.local/state/grumbo-cases/*'}),
             ("Bash", {"command": "ls " + bank + "/hidden"}),
             ("Bash", {"command": "cat " + bank + "/hidden-waiting/c-1/prompt.txt"}),
             ("Bash", {"command": "find " + bank + " -name prompt.txt"}),
@@ -150,6 +153,8 @@ class RulesTests(unittest.TestCase):
             with self.subTest(blocked=inp):
                 self.assertIn('"deny"', self.run_hook("tool", {"tool_name": tool, "tool_input": inp}).stdout)
         allowed = (
+            ("Bash", {"command": 'grep -rn -i "x" ~/.claude/agents/front-desk.md ~/.local/state/front-desk/*.md'}),
+            ("Bash", {"command": 'cat ~/.local/state/front-desk/*.md'}),
             ("Bash", {"command": "grumbo-cases hidden-check"}),
             ("Bash", {"command": "grumbo-cases list --complaint L-0071"}),
             ("Bash", {"command": "GRUMBO_CASES=/tmp/scratch/bank grumbo-cases measure --days 7"}),
