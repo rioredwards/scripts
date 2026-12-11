@@ -17,16 +17,17 @@ case "$dir" in
 esac
 tool=$(printf '%s' "$input" | jq -r '.tool_name // empty')
 path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.path // empty')
-# Resolve symlinks (the file's parent when it does not exist yet) so a link cannot leave the desk folders.
+# Resolve symlinks so a link cannot leave the desk folders.
 case "$path" in /*) ;; *) echo "front-desk-paths: path '$path' is not absolute" >&2; exit 2 ;; esac
-[ ! -L "$path" ] || [ -e "$path" ] || { echo "front-desk-paths: dangling symlink '$path'" >&2; exit 2; }
-if [ -e "$path" ]; then
-  real=$(realpath "$path") || { echo "front-desk-paths: cannot resolve '$path'" >&2; exit 2; }
-else
-  parent=$(realpath "$(dirname "$path")") || { echo "front-desk-paths: parent folder of '$path' does not exist" >&2; exit 2; }
-  real=$parent/$(basename "$path")
-fi
-path=$real
+# Walk up to the nearest existing ancestor (a new subfolder is fine); a dangling link on the way is not.
+anc=$path; rest=
+while [ ! -e "$anc" ]; do
+  [ ! -L "$anc" ] || { echo "front-desk-paths: dangling symlink '$anc'" >&2; exit 2; }
+  rest=/$(basename "$anc")$rest; anc=$(dirname "$anc")
+done
+case "$rest/" in */../*) echo "front-desk-paths: '..' in new path '$path'" >&2; exit 2 ;; esac
+anc=$(realpath "$anc") || { echo "front-desk-paths: cannot resolve '$path'" >&2; exit 2; }
+path=$anc$rest
 dir=$(realpath "$dir")
 case "$path" in
   "$dir"/*) exit 0 ;;

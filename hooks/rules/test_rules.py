@@ -233,6 +233,36 @@ class RulesTests(unittest.TestCase):
             result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: "gh pr edit 1 --body 'Fix the import. Local checks pass.'"}}, agent)
             self.assertNotIn('"permissionDecision": "deny"', result.stdout)
 
+    def test_pr_bodies_require_the_loc_table(self):
+        denied = [
+            "gh pr create --title t --body 'Fix the import.'",
+            "gh pr create --fill",
+            'gh pr create --title t --body "$(cat <<EOF\nFix.\nEOF\n)"',
+            "gh pr edit 1 --body 'Fix the import.'",
+            "gh pr edit 1 -b 'Fix the import.'",
+            "gh pr edit 1 --title t --body='Fix.'",
+        ]
+        allowed = [
+            "gh pr create --title t --body \"$(pr-loc)\n\nFix the import.\"",
+            "gh pr edit 1 --body '| Subsystem | Lines |\n|---|---|\n| app | 3 |'",
+            "gh pr edit 1 --add-label attn:glance",
+            "gh pr edit 1 --title 'New title'",
+            "gh pr view 1 --json body",
+            "git commit -m 'pr create notes'",
+        ]
+        for agent, tool, key in (("claude", "Bash", "command"),
+                                 ("codex", "exec_command", "cmd"),
+                                 ("codex", "shell", "command")):
+            for command in denied:
+                with self.subTest(agent=agent, denied=command):
+                    result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: command}}, agent)
+                    self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+                    self.assertIn("pr-loc-table", result.stdout)
+            for command in allowed:
+                with self.subTest(agent=agent, allowed=command):
+                    result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: command}}, agent)
+                    self.assertNotIn("pr-loc-table", result.stdout)
+
     def test_ui_launches_require_verified_safety(self):
         # Only submit hook payloads. These commands are never executed.
         commands = [

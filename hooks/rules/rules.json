@@ -112,12 +112,12 @@
       "id": "pr-loc-table",
       "on": "tool",
       "match": {
-        "tool": "^Bash$",
-        "input": "gh[[:space:]]+pr[[:space:]]+create"
+        "tool": "^(Bash|exec_command|shell)$",
+        "input": "(?s)gh[[:space:]]+pr[[:space:]]+(create|edit[[:space:]].*[[:space:]](--body|-b)[=[:space:]])"
       },
       "unless": "pr-loc|\\| *Subsystem",
-      "do": "remind",
-      "text": "PR bodies open with the lines-changed table: put $(pr-loc) at the top of the inline --body, then a short plain-English paragraph. Use `gh pr edit --body` to add it now if this PR went out without it."
+      "do": "deny",
+      "text": "BLOCKED: PR bodies open with the lines-changed table. Put $(pr-loc) at the top of the inline --body (or the table's `| Subsystem` header when editing), then a short plain-English paragraph, and re-run. A `gh pr edit` that changes no body (labels, title) is unaffected."
     },
     {
       "id": "pr-attn-label",
