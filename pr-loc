@@ -56,7 +56,7 @@ END {
   # least one directory of its own below it (root files stay "(root)").
   depth = -1
   for (i = 1; i <= F && depth != 0; i++) { n = split(P[i], seg, "/") - 1
-    if (n == 0) continue
+    if (n == 0) { depth = 0; break }
     if (depth < 0) { depth = n - 1; for (j = 1; j <= n; j++) pre[j] = seg[j]; continue }
     if (n - 1 < depth) depth = n - 1
     for (j = 1; j <= depth; j++) if (seg[j] != pre[j]) { depth = j - 1; break } }
