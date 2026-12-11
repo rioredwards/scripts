@@ -32,55 +32,15 @@ command -v jq >/dev/null 2>&1 || exit 0
 PAYLOAD="$(cat)"
 [ -n "$PAYLOAD" ] || exit 0
 
-# Patch helpers shared by the jq calls below. A Codex apply_patch carries its patch as a
-# bare string or as .command, .input or .patch; only added lines are text being written.
-JQ_PATCH='
-  def patchstrip:
-    if type == "string" then
-      split("\n") | map(select(startswith("-") or startswith(" ") or startswith("*** ") or startswith("@@") | not)) | join("\n")
-    elif type == "array" then map(patchstrip)
-    else . end;
-  def patchtext:
-    if type == "string" then .
-    elif type == "array" then map(select(type == "string")) | join("\n")
-    elif type == "object" then (.command // .input // .patch // .cmd // "") | patchtext
-    else "" end;
-'
-
-TOOL=""; INPUT=""; CONTENT=""; TEXT=""; LIMITED=false; PATHS='[]'
+TOOL=""; TEXT=""; LIMITED=false; INPUT_OVERRIDE=""
 if [ "$KIND" = "tool" ]; then
   TOOL="$(printf '%s' "$PAYLOAD" | jq -r '.tool_name // empty' 2>/dev/null)"
-  # Preserve the legacy command/path projection for existing rules.
-  INPUT="$(printf '%s' "$PAYLOAD" | jq -r --arg tool "$TOOL" "$JQ_PATCH"'
-    .tool_input
-    | if ($tool | test("(^|[._])apply_patch$")) then patchtext | patchstrip
-      elif type == "object" then
-        (.command // .cmd // (del(.file_path, .notebook_path) | tostring))
-      else (. // "" | tostring) end
-  ' 2>/dev/null)"
-  # Whole input for content rules; only known existing-content fields are exempt.
-  CONTENT="$(printf '%s' "$PAYLOAD" | jq -r --arg tool "$TOOL" "$JQ_PATCH"'
-    .tool_input
-    | if $tool == "Edit" and type == "object" then del(.old_string)
-      elif $tool == "MultiEdit" and type == "object" then del(.edits[]?.old_string)
-      elif ($tool | test("(^|[._])apply_patch$")) then patchtext | patchstrip
-      else . end
-    | if . == null then "" elif type == "string" then . else tostring end
-  ' 2>/dev/null)"
-  # The files this call writes, for `match.path`: file tools by their path key, apply_patch by
-  # the file headers of its patch. The one definition of "a write tool" (shell writes: not yet).
-  PATHS="$(printf '%s' "$PAYLOAD" | jq -c --arg tool "$TOOL" "$JQ_PATCH"'
-    [ if ($tool | test("(^|[._])apply_patch$")) then
-        (.tool_input | patchtext | split("\n")[]
-         | capture("^\\*\\*\\* (?:Add File|Update File|Delete File|Move to): (?<p>.+?)\\s*$")? | .p)
-      elif ($tool | test("^(Edit|Write|MultiEdit|NotebookEdit)$")) then
-        (.tool_input | objects | (.file_path // .notebook_path) | strings | select(. != ""))
-      else empty end ]
-  ' 2>/dev/null)"
-  [ -n "$PATHS" ] || PATHS='[]'
   [ -n "$TOOL" ] || exit 0
+  # jq -r formats structured command values as indented JSON, not compact JSON.
+  INPUT_OVERRIDE="$(printf '%s' "$PAYLOAD" | jq -r --arg tool "$TOOL" '
+    .tool_input | if (($tool | test("(^|[._])apply_patch$")) | not) and type == "object" and ((.command // .cmd) | type | . == "object" or . == "array")
+      then (.command // .cmd) else empty end' 2>/dev/null)"
 else
-  # Ordinary response rules skip rewrites/delegates; scope=all rules still run.
   [ "$(printf '%s' "$PAYLOAD" | jq -r '.stop_hook_active // false' 2>/dev/null)" = "true" ] && LIMITED=true
   . "$HOME/scripts/hooks/lib/delegate.sh"
   hook_is_delegate "$PAYLOAD" && LIMITED=true
@@ -112,46 +72,10 @@ KNOB_LIST="$(jq -cs '.[0].knobs | arrays' "$KNOBS" 2>/dev/null)"
 [ -n "$KNOB_LIST" ] || KNOB_LIST='[]'
 
 VERDICT="$(
-  printf '%s' '{}' | jq -r \
+  printf '%s' "$PAYLOAD" | jq -r \
     --slurpfile cfg "$RULES" --argjson knobs "$KNOB_LIST" \
-    --argjson limited "$LIMITED" --arg kind "$KIND" --arg tool "$TOOL" --arg input "$INPUT" --arg content "$CONTENT" --arg text "$TEXT" \
-    --argjson paths "$PATHS" --arg seen "$SEEN" '
-  def m($re; $subject):
-    if (($re // "") == "") then true else ($subject | test($re)) end;
-
-  # `match.path` matches when any path this call writes matches.
-  def mp($re): if (($re // "") == "") then true else any($paths[]; test($re)) end;
-
-  def subject($r): if $kind != "tool" then $text
-    elif $r.match.content != null then $content
-    elif $r.match.path != null then ($paths | join("\n"))
-    else $input end;
-
-  def hit($r):
-    (if $kind == "tool"
-     then m($r.match.tool; $tool) and mp($r.match.path) and m($r.match.input; $input) and m($r.match.content; $content)
-     else m($r.match.text; $text) end)
-    and (($r.unless // "") == "" or (subject($r) | test($r.unless) | not));
-
-  # a knob value as hooks see it: this session, else machine, else its default
-  def knob($n): first($knobs[] | select(.name == $n)) as $k
-    | (env[$k.key] // "") | if . == "" then ($k.default // "") else . end;
-
-  [ (($cfg[0].rules) // [])[]
-    | select(.on == $kind)
-    | select(.when == null or (knob(.when.knob) as $v | .when.in | index($v)) != null)
-    | select(($limited | not) or .scope == "all")
-    | select(. as $r | $kind != "tool" or $r.do != "remind" or (($seen | split("\n") | index($r.id)) == null))
-    | select(hit(.)) ]                      as $fired
-  | ($fired | map(select(.do == "deny")))   as $denies
-  | if ($fired | length) == 0 then "none\t\t"
-    elif ($denies | length) > 0 and $kind == "tool"
-      then "deny\t" + ($denies[0].id) + "\t" + ($denies[0].text)
-    else "remind\t"
-      + ($fired | map(.id) | join(","))  + "\t"
-      + ($fired | map(.text) | join(" "))
-    end
-' 2>/dev/null
+    --arg input_override "$INPUT_OVERRIDE" --arg tool_override "$TOOL" --arg response_text "$TEXT" --argjson test_mode false --argjson limited "$LIMITED" --arg kind "$KIND" --arg seen "$SEEN" \
+    -f "$(dirname "$0")/evaluate.jq" 2>/dev/null
 )" || exit 0
 
 DECISION="$(printf '%s' "$VERDICT" | cut -f1)"

@@ -11,7 +11,9 @@ set -eu
 
 RULES="${1:-$HOME/scripts/hooks/rules/rules.json}"
 KNOBS="${AGENT_KNOBS_FILE:-$(dirname "$0")/../../agent-knobs.json}"
+EVALUATOR="$(dirname "$0")/evaluate.jq"
 command -v jq >/dev/null 2>&1 || { echo "FAIL jq is required" >&2; exit 2; }
+[ -r "$EVALUATOR" ] || { echo "FAIL not readable: $EVALUATOR" >&2; exit 2; }
 [ -r "$RULES" ] || { echo "FAIL not readable: $RULES" >&2; exit 2; }
 jq -e . "$RULES" >/dev/null 2>&1 || { echo "FAIL not valid JSON: $RULES" >&2; exit 2; }
 jq -e '.knobs | arrays' "$KNOBS" >/dev/null 2>&1 || { echo "FAIL knob registry missing or not valid: $KNOBS" >&2; exit 2; }

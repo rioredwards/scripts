@@ -5,8 +5,23 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import threading
+import atexit
+
+_batch_local = threading.local()
+_batch_processes = []
+_batch_lock = threading.Lock()
+
+def stop_batch_processes():
+    for process in _batch_processes:
+        process.stdin.close()
+        process.wait()
+
+atexit.register(stop_batch_processes)
 
 ROOT = Path(__file__).resolve().parent
+KNOBS = json.loads((ROOT.parent.parent / "agent-knobs.json").read_text())["knobs"]
+KNOB_KEYS = {knob["key"] for knob in KNOBS}
 DASH = chr(0x2014)
 # A heredoc note that was denied once (Oct 2026): `build(vercel):` read as a CLI call.
 PROD_GUARD_NOTE = """cat > /tmp/note.md <<'EOF'
@@ -43,6 +58,17 @@ class RulesTests(unittest.TestCase):
         env = dict(os.environ, AGENT_RULES_FILE=str(ROOT / "rules.json"), AGENT_ATTENTION=attention,
                    AGENT_RULES_STATE_DIR=self.state)
         env.update(extra_env)
+        # Stateful marker, integration and environment checks still exercise run.sh itself.
+        shell_checks = {
+            "test_reminders_fire_once_per_context", "test_a_new_reminder_still_shows_when_an_old_one_is_marked",
+            "test_denies_always_fire",
+            "test_compaction_clears_the_markers_in_both_harnesses", "test_compaction_clears_markers_for_delegates_too",
+            "test_marker_problems_fire_anyway", "test_instruction_file_reminder_probes_fire_once_then_stay_quiet",
+            "test_registered_commands", "test_broken_knob_registry_keeps_ungated_rules", "test_shell_projection_errors_do_not_hide_path_denies",
+        }
+        batch_response = self._testMethodName in ("test_asks_must_name_step_5", "test_away_bounces_every_question", "test_pr_issue_titles")
+        if not delegate and not extra_env and ((kind == "tool" and self._testMethodName not in shell_checks) or batch_response):
+            return self.run_batch(kind, payload, env)
         env.pop("AGENT_DELEGATE", None)
         if delegate:
             env["AGENT_DELEGATE"] = "1"
@@ -50,6 +76,50 @@ class RulesTests(unittest.TestCase):
             ["sh", str(ROOT / "run.sh"), kind, agent],
             input=json.dumps(payload), text=True, capture_output=True, env=env,
         )
+
+    def run_batch(self, kind, payload, env):
+        if not hasattr(_batch_local, "processes"):
+            _batch_local.processes = {}
+        if kind not in _batch_local.processes:
+            knobs = KNOBS
+            process = subprocess.Popen(
+                ["jq", "--unbuffered", "-c", "--slurpfile", "cfg", str(ROOT / "rules.json"),
+                 "--argjson", "knobs", json.dumps(knobs), "--argjson", "test_mode", "true",
+                 "--argjson", "limited", "false", "--arg", "kind", kind, "--arg", "seen", "", "--arg", "input_override", "", "--arg", "tool_override", "", "--arg", "response_text", "",
+                 "-f", str(ROOT / "evaluate.jq")],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            )
+            _batch_local.processes[kind] = process
+            with _batch_lock:
+                _batch_processes.append(process)
+        process = _batch_local.processes[kind]
+        request = dict(payload, _rules_test_env={key: env[key] for key in KNOB_KEYS if key in env})
+        process.stdin.write(json.dumps(request) + "\n")
+        process.stdin.flush()
+        line = process.stdout.readline()
+        if not line:
+            raise RuntimeError("rule evaluator stopped unexpectedly")
+        decision, ids, message = json.loads(line).split("\t", 2)
+        if kind == "response":
+            return subprocess.CompletedProcess([], 2 if decision == "remind" else 0, "", ("Rule triggered (%s): %s\n" % (ids, message)) if decision == "remind" else "")
+        if decision == "deny":
+            output = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                      "permissionDecisionReason": "[rule: %s] %s" % (ids, message)}}
+        elif decision == "remind":
+            output = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                      "additionalContext": "NUDGE (rule: %s; non-blocking, Rio was not asked): %s" % (ids, message)}}
+        else:
+            return subprocess.CompletedProcess([], 0, "", "")
+        return subprocess.CompletedProcess([], 0, json.dumps(output, indent=2) + "\n", "")
+
+    def test_shell_projection_errors_do_not_hide_path_denies(self):
+        payload = {"tool_name": "MultiEdit", "tool_input": {
+            "file_path": "/Users/x/dev/agent-skills/HARD_RULES.md", "edits": 42}}
+        result = self.run_hook("tool", payload, attention="away")
+        self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+        response = self.run_hook("response", {"last_assistant_message": "Okay to merge?",
+                                 "tool_name": {"invalid": "x"}, "tool_input": {"edits": 42}})
+        self.assertEqual(response.returncode, 2)
 
     def test_grumbo_case_bank_only_through_the_tool(self):
         bank = "$HOME/.local/state/grumbo-cases"
@@ -1654,9 +1724,7 @@ class RulesTests(unittest.TestCase):
 
 
 def run_parallel():
-    """Each case spawns real hook processes (~950 in all, ~40 ms each) and shares no state, so run
-    the cases on all cores instead of back to back: 46 s serial became the nightly suite's
-    slowest file."""
+    """Run isolated cases in parallel, with a persistent evaluator per worker."""
     import sys
     from concurrent.futures import ThreadPoolExecutor
     cases = [c for group in unittest.defaultTestLoader.loadTestsFromTestCase(RulesTests) for c in [group]]

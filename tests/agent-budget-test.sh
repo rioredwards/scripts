@@ -22,9 +22,9 @@ check() {
   [ "$rc" -eq "$3" ] || fail "$1: exit $rc, want $3 ($out)"
   case "$out" in *"$4"*) ;; *) fail "$1: got '$out', want '$4'" ;; esac
 }
-# world <name>: bare remote with main+dev, "me" and "cow" clones, both on dev
-world() {
-  w="$tmp/$1"; mkdir -p "$w"
+# Prepare one real Git world, then copy it so every scenario has independent history.
+seed_world() {
+  w="$tmp/seed"; mkdir -p "$w"
   git init -q --bare -b main "$w/remote.git"
   git clone -q "$w/remote.git" "$w/me" 2>/dev/null
   commit "$w/me" seed 3; git -C "$w/me" push -q origin HEAD:main
@@ -33,6 +33,13 @@ world() {
   git -C "$w/me" fetch -q; git -C "$w/me" checkout -q -b dev origin/dev 2>/dev/null
   git -C "$w/me" remote set-head origin main >/dev/null
 }
+world() {
+  w="$tmp/$1"
+  cp -R "$tmp/seed" "$w"
+  git -C "$w/me" remote set-url origin "$w/remote.git"
+  git -C "$w/cow" remote set-url origin "$w/remote.git"
+}
+seed_world
 
 # --- normal: under, then over ---------------------------------------------
 world normal; me="$w/me"
