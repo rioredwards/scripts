@@ -9,7 +9,8 @@ lastAudited (empty until the nightly audit exists). Health comes from tool-check
 launchd jobs, Claude Desktop scheduled tasks), `pm2 jlist`, ~/.t3/userdata/statev2.sqlite (T3 Code scheduled tasks:
 latest run status, and a run overdue by 15 minutes) and ~/.codex/sqlite/codex.db (nightly jobs: latest run vs the
 window its schedule implies); other kinds are "not checked". An unreadable source
-exits 1 and leaves the old file untouched. Daily 03:40 via launchd com.rioredwards.system-catalog.
+exits 1 and leaves the old file untouched, except that a PM2 timeout is recorded in sources.pm2
+and the other sources are published. Daily 03:40 via launchd com.rioredwards.system-catalog.
 Test env: SYSTEM_CATALOG_HOME (for ~), SYSTEM_CATALOG_SKILLS, SYSTEM_CATALOG_PM2_JSON (a file),
 SYSTEM_CATALOG_NOW (epoch seconds).
 A nightly job's latest run also counts as failing when its rollout file (found via ~/.codex/state_5.sqlite)
@@ -371,7 +372,15 @@ def nightly_jobs():
 
 def build():
     health, log, log_at = tool_check_log()
-    groups = [skills(), plugins(), hooks(), hook_rules(), tools(health), launchd(health), pm2(), scheduled_tasks(health), t3_tasks(), nightly_jobs()]
+    sources = {"toolCheck": {"file": tilde(log), "at": log_at}, "pm2": {"status": "ok"}}
+    try:
+        pm2_entries = pm2()
+    except subprocess.TimeoutExpired as exc:
+        pm2_entries = []
+        reason = "pm2 jlist timed out after %s seconds" % exc.timeout
+        sources["pm2"] = {"status": "unknown", "reason": reason}
+        print("WARNING: " + reason, file=sys.stderr)
+    groups = [skills(), plugins(), hooks(), hook_rules(), tools(health), launchd(health), pm2_entries, scheduled_tasks(health), t3_tasks(), nightly_jobs()]
     for g, what in zip(groups, ["skills", "plugins", "hooks", "hook rules", "tools", "launchd jobs", "pm2 processes", "scheduled tasks", "T3 Code tasks", "nightly jobs"]):
         if not g and what not in ("pm2 processes", "T3 Code tasks"):
             raise SystemExit("ERROR: no %s found" % what)
@@ -379,7 +388,7 @@ def build():
     if lost:
         raise SystemExit("ERROR: tool-check failures that match no catalog entry: " + ", ".join(lost))
     return {"generatedAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "host": os.uname().nodename,
-            "sources": {"toolCheck": {"file": tilde(log), "at": log_at}}, "entries": [e for g in groups for e in g]}
+            "sources": sources, "entries": [e for g in groups for e in g]}
 
 def main():
     ap = argparse.ArgumentParser(prog="system-catalog", description="Write the catalog of every piece of the system.")

@@ -6,7 +6,8 @@ root="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)" || exit 1
 trap 'rm -rf "$work"' EXIT
 SC="$root/system-catalog" W="$work" /usr/bin/python3 - <<'PY'
-import json, os, plistlib, sqlite3, subprocess, sys
+import json, os, plistlib, runpy, sqlite3, subprocess, sys
+from unittest.mock import patch
 
 W, SC = os.environ["W"], os.environ["SC"]
 H = os.path.join(W, "home")
@@ -216,8 +217,26 @@ check(T3_SECRET not in open(OUT).read(), "T3 webhook tokens never reach the cata
 check(by[("pm2 process", "up")]["health"] == "ok" and by[("pm2 process", "down")]["health"] == "failing", "pm2 health")
 check(by[("pm2 process", "once-ok")]["health"] == "ok" and "one-time" in by[("pm2 process", "once-ok")]["reason"] and by[("pm2 process", "once-bad")]["health"] == "failing", "a one-time pm2 job that finished cleanly is ok; one that exited nonzero is failing")
 check(cat["sources"]["toolCheck"]["at"].startswith("2026-11-19T03:22:15"), "tool-check run time recorded")
+check(cat["sources"]["pm2"] == {"status": "ok"}, "successful PM2 collection is recorded")
 check(all(e["lastAudited"] == "" and e["health"] in ("ok", "failing", "not checked") for e in cat["entries"]), "entry fields")
 check(len(cat["generatedAt"]) > 10, "generatedAt")
+
+timeout_out = os.path.join(W, "timeout", "catalog.json")
+timeout_env = dict(env)
+del timeout_env["SYSTEM_CATALOG_PM2_JSON"]
+with patch.dict(os.environ, timeout_env, clear=True), patch.object(sys, "argv", [SC, "--out", timeout_out]), \
+        patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired(["pm2", "jlist"], 30)) as pm2_run:
+    try:
+        runpy.run_path(SC, run_name="__main__")
+    except SystemExit as exc:
+        check(exc.code in (None, 0), "PM2 timeout still exits successfully")
+check(pm2_run.call_args.args[0] == ["pm2", "jlist"], "timeout exercises the PM2 command path")
+with open(timeout_out) as f:
+    partial = json.load(f)
+check(partial["sources"]["pm2"] == {"status": "unknown", "reason": "pm2 jlist timed out after 30 seconds"},
+      "PM2 timeout is explicit in the published catalog")
+check(partial["entries"] == [e for e in cat["entries"] if e["kind"] != "pm2 process"],
+      "PM2 timeout publishes all other sources' entries")
 
 first = open(OUT).read()
 run()
