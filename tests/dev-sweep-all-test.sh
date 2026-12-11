@@ -6,7 +6,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 real_inbox="$HOME/dev/project-manager/scripts/pm_inbox.py"
 [ -f "$real_inbox" ] || { echo "dev-sweep-all-test: $real_inbox missing" >&2; exit 1; }
 python3 - "$root/dev-sweep-all" "$real_inbox" <<'PY'
-import json, os, pathlib, shutil, subprocess, sys, tempfile, time
+import contextlib, importlib.machinery, importlib.util, io, json, os, pathlib, shutil, subprocess, sys, tempfile, time
+from unittest.mock import patch
 
 wrapper, real_inbox = sys.argv[1], sys.argv[2]
 passed, failures = 0, []
@@ -43,28 +44,50 @@ sys.exit(code)
 
 
 class Env:
-    def __init__(self):
+    template = None
+
+    def __init__(self, stale=False):
+        self.stale = stale
         self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
-        self.dev = self.tmp / "dev"
-        self.logs = self.tmp / "logs"
-        pm = self.tmp / "pm" / "scripts"
+        if Env.template is not None:
+            shutil.copytree(Env.template, self.tmp, dirs_exist_ok=True)
+            for pointer in list(self.tmp.glob("dev/**/.git/worktrees/*/gitdir")) + list(self.tmp.glob("scriptsrepo/.git/worktrees/*/gitdir")) + list(self.tmp.glob("wt/*/.git")):
+                pointer.write_text(pointer.read_text().replace(str(Env.template), str(self.tmp)))
+            self.setup_paths()
+            if self.stale:
+                for name in ("grp", "bad", "big", "leftover", "single"):
+                    shutil.rmtree(self.dev / name)
+                shutil.rmtree(self.tmp / "scriptsrepo")
+                (self.tmp / "scriptsrepo").mkdir()
+            return
+        self.setup_paths()
+        pm = self.pm.parent
         pm.mkdir(parents=True)
-        shutil.copy(real_inbox, pm / "pm_inbox.py")
-        self.pm, self.inbox = pm / "pm_inbox.py", self.tmp / "pm" / "inbox"
-        self.fake = self.tmp / "fake-dev-sweep"
+        shutil.copy(real_inbox, self.pm)
         self.fake.write_text(FAKE)
         self.fake.chmod(0o755)
-        self.calls = self.tmp / "calls.log"
-        self.marker = self.tmp / "enabled"
         self.marker.write_text("")
-        self.env = {**os.environ, "HOME": str(self.tmp / "home"), "DEV_ROOT": str(self.dev), "SCRIPTS": str(self.tmp / "scriptsrepo"),
-                    "DOTFILES": str(self.tmp / "plain-dotfiles"), "DEV_SWEEP_LOG_DIR": str(self.logs), "DEV_SWEEP_PM_INBOX": str(self.pm),
-                    "DEV_SWEEP_BIN": str(self.fake), "DEV_SWEEP_MARKER": str(self.marker), "FAKE_CALLS": str(self.calls)}
         for rel, extra in (("alpha", 1), ("grp/beta", 1), ("bad", 1), ("big", 17), ("leftover", 1), ("single", 0)):
             self.repo(self.dev / rel, extra)
         self.repo(self.tmp / "scriptsrepo", 1)
         (self.dev / ".hidden-repo").mkdir()
-        (self.tmp / "plain-dotfiles").mkdir()  # exists but is not a repo: skipped
+        (self.tmp / "plain-dotfiles").mkdir()
+        Env.template = pathlib.Path(tempfile.mkdtemp()).resolve()
+        shutil.copytree(self.tmp, Env.template, dirs_exist_ok=True)
+        for pointer in list(Env.template.glob("dev/**/.git/worktrees/*/gitdir")) + list(Env.template.glob("scriptsrepo/.git/worktrees/*/gitdir")) + list(Env.template.glob("wt/*/.git")):
+            pointer.write_text(pointer.read_text().replace(str(self.tmp), str(Env.template)))
+
+    def setup_paths(self):
+        self.dev = self.tmp / "dev"
+        self.logs = self.tmp / "logs"
+        pm = self.tmp / "pm" / "scripts"
+        self.pm, self.inbox = pm / "pm_inbox.py", self.tmp / "pm" / "inbox"
+        self.fake = self.tmp / "fake-dev-sweep"
+        self.calls = self.tmp / "calls.log"
+        self.marker = self.tmp / "enabled"
+        self.env = {**os.environ, "HOME": str(self.tmp / "home"), "DEV_ROOT": str(self.dev), "SCRIPTS": str(self.tmp / "scriptsrepo"),
+                    "DOTFILES": str(self.tmp / "plain-dotfiles"), "DEV_SWEEP_LOG_DIR": str(self.logs), "DEV_SWEEP_PM_INBOX": str(self.pm),
+                    "DEV_SWEEP_BIN": str(self.fake), "DEV_SWEEP_MARKER": str(self.marker), "FAKE_CALLS": str(self.calls)}
 
     def repo(self, path, extra):
         path.mkdir(parents=True)
@@ -74,8 +97,41 @@ class Env:
         for i in range(extra):
             g("worktree", "add", "-qb", f"w{i}", str(self.tmp / "wt" / f"{path.name}-{i}"))
 
-    def run(self, *args, extra=None):
-        return subprocess.run([sys.executable, wrapper, *args], capture_output=True, text=True, env={**self.env, **(extra or {})})
+    def run(self, *args, extra=None, cli=False):
+        env = {**self.env, **(extra or {})}
+        if cli:
+            return subprocess.run([sys.executable, wrapper, *args], capture_output=True, text=True, env=env)
+        loader = importlib.machinery.SourceFileLoader("sweep_test_wrapper", wrapper)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        original_run = subprocess.run
+
+        def run_child(argv, **kwargs):
+            if argv[0] != str(self.fake):
+                return original_run(argv, **kwargs)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                try:
+                    exec(compile(FAKE, str(self.fake), "exec"), {})
+                    code = 0
+                except SystemExit as error:
+                    code = error.code
+            return subprocess.CompletedProcess(argv, code, stdout.getvalue(), stderr.getvalue())
+
+        def registered(repo):
+            name = pathlib.Path(repo).name
+            if name == "broken":
+                raise RuntimeError("git worktree list failed: invalid repository")
+            return 18 if name == "big" else 1 if name == "single" else 2
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, env, clear=True), patch.object(module, "HOME", env["HOME"]), \
+             patch.object(module, "registered", registered), patch.object(subprocess, "run", run_child), \
+             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            if not self.stale:
+                module.stale_pass = lambda *args: True
+            code = module.main(list(args))
+        return subprocess.CompletedProcess(args, code, stdout.getvalue(), stderr.getvalue())
 
     def inbox_text(self):
         return "".join(p.read_text() for p in sorted(self.inbox.glob("*.md"))) if self.inbox.exists() else ""
@@ -91,7 +147,7 @@ big = {"FAKE_KEEPS_big": "6"}
 
 # --- discovery and dry run ---------------------------------------------------------------
 e = Env()
-out = e.run("--dry-run", extra=big)
+out = e.run("--dry-run", extra=big, cli=True)
 names = sorted(e.call_names())
 check("discovers repos with more than one worktree, two levels deep, plus SCRIPTS",
       names == ["alpha", "bad", "beta", "big", "leftover", "scriptsrepo"], str(names) + out.stderr)
@@ -222,7 +278,7 @@ def clear_inbox(env):
         f.unlink()
 
 
-e = Env()
+e = Env(stale=True)
 state_file = e.tmp / "home/.local/state/dev-sweep/stale-flagged.json"
 e.run()  # only fresh repos: nothing stale
 check("fresh repos: silent, no state file", stale_asks(e) == [] and not state_file.exists(), e.inbox_text())
@@ -260,7 +316,7 @@ state = state_file.read_text()
 check("repos that are gone drop out of the state file", "third" not in state and "ancient" in state, state)
 e.done()
 
-e = Env()
+e = Env(stale=True)
 dirty = old_repo(e, "dirty", 200)
 (dirty / "wip.txt").write_text("new work")  # never committed, written now
 tracked = old_repo(e, "edited", 200)
@@ -287,7 +343,7 @@ check("ignored files do not count; an old uncommitted file ages from its own tim
       "ignoring (" in a[0] and "oldwip (100d)" in a[0] and "plain (" in a[0], str(a))
 e.done()
 
-e = Env()
+e = Env(stale=True)
 for name in ("a1", "a2", "a3", "a4", "a5"):
     old_repo(e, name, 100)
 e.run()
@@ -295,7 +351,7 @@ check("many stale: still one line, three named, rest counted",
       len(stale_asks(e)) == 1 and "and 2 more." in stale_asks(e)[0] and stale_asks(e)[0].count("(100d)") == 3, str(stale_asks(e)))
 e.done()
 
-e = Env()
+e = Env(stale=True)
 old_repo(e, "ancient", 200)
 (e.tmp / "home/.local/state/dev-sweep").mkdir(parents=True)
 (e.tmp / "home/.local/state/dev-sweep/stale-flagged.json").write_text("{not json")
@@ -303,6 +359,8 @@ out = e.run()
 check("corrupt state fails loud: exit 1, error in log, failure line, no stale ask",
       out.returncode == 1 and "stale pass failed" in out.stdout and "Stale-project check failed" in e.inbox_text() and stale_asks(e) == [], out.stdout + e.inbox_text())
 e.done()
+
+shutil.rmtree(Env.template, ignore_errors=True)
 
 if failures:
     print("dev-sweep-all FAILED:\n  " + "\n  ".join(failures))

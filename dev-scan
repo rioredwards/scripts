@@ -157,17 +157,10 @@ def git_counts(path, *args):
     return [int(n) for n in out.split()]
 
 
-def git_facts(path, base):
-    """What deleting this checkout would lose.
-
-    Unpushed means on no remote at all, not ahead of its upstream: upstreams
-    are unreliable (missing, or set to the default branch itself). Ahead and
-    behind are against origin/HEAD, so 0 ahead means merged. With no
-    origin/HEAD there is nothing to judge by, so those are null, not guessed.
-    """
+def status_records(path, read_git=git):
     # No optional locks: a plain status rewrites the index, and an agent
     # committing in this checkout at that moment would hit index.lock.
-    status = git(path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all")
+    status = read_git(path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all")
     if status is None:
         die(f"git status failed in {path}")
     # Rename records have a second NUL-delimited source path, not another change.
@@ -178,15 +171,39 @@ def git_facts(path, base):
             lines.append(line)
             if "R" in line[:2] or "C" in line[:2]:
                 next(records, None)
+    return lines
+
+
+def ignored_entries(path, read_git=git):
+    ignored = read_git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+    if ignored is None:
+        die(f"cannot read ignored files in {path}")
+    return [entry for entry in ignored.split("\0") if entry]
+
+
+def head_facts(path, read_git=git):
+    info = read_git(path, "log", "-1", "--format=%H %ct")
+    if not info:
+        die(f"cannot read HEAD in {path}")
+    head, stamp = info.split()
+    return {"head": head, "lastCommit": int(stamp)}
+
+
+def git_facts(path, base):
+    """What deleting this checkout would lose.
+
+    Unpushed means on no remote at all, not ahead of its upstream: upstreams
+    are unreliable (missing, or set to the default branch itself). Ahead and
+    behind are against origin/HEAD, so 0 ahead means merged. With no
+    origin/HEAD there is nothing to judge by, so those are null, not guessed.
+    """
+    lines = status_records(path)
     untracked = sum(1 for line in lines if line.startswith("??"))
-    ignored = git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
     common = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    head = git(path, "rev-parse", "HEAD")
-    if ignored is None or common is None or head is None:
+    if common is None:
         die(f"cannot read retirement facts in {path}")
-    facts = {"lastCommit": last_commit(path), "changed": len(lines) - untracked, "untracked": untracked,
-             "ignored": [entry for entry in ignored.split("\0") if entry],
-             "commonDir": common.strip(), "head": head.strip()}
+    facts = {**head_facts(path), "changed": len(lines) - untracked, "untracked": untracked,
+             "ignored": ignored_entries(path), "commonDir": common.strip()}
     if base is None:
         return {**facts, "unpushed": None, "ahead": None, "behind": None, "base": None}
     [unpushed] = git_counts(path, "rev-list", "--count", "HEAD", "--not", "--remotes")
@@ -194,7 +211,7 @@ def git_facts(path, base):
     return {**facts, "unpushed": unpushed, "ahead": ahead, "behind": behind, "base": base.removeprefix("origin/")}
 
 
-def registered_worktrees(repo_dir, detached_as_hash=False):
+def registered_worktrees(repo_dir, detached_as_hash=False, read_git=git):
     """Every live checkout listed by Git, including paths outside ~/dev.
 
     `git worktree list` is the only honest source. Three directory naming
@@ -202,7 +219,7 @@ def registered_worktrees(repo_dir, detached_as_hash=False):
     are never parsed. Entries git marks prunable, or whose directory is gone,
     are dropped.
     """
-    out = git(repo_dir, "worktree", "list", "--porcelain", "-z")
+    out = read_git(repo_dir, "worktree", "list", "--porcelain", "-z")
     if out is None:
         die(f"not a git repo: {repo_dir}")
 

@@ -3,26 +3,53 @@
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 python3 - "$root/dev-sweep" <<'PY'
-import importlib.machinery, importlib.util, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+import contextlib, importlib.machinery, importlib.util, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+from unittest.mock import patch
 
 sweep = sys.argv[1]
 OLD = "2020-01-01T00:00:00"
+PATTERNS = ".env*\nnode_modules/\n.fallow/\nnext-env.d.ts\nnotes.txt\n.claude/worktrees/\nshots/\nscratch/\ndist/\n.venv/\n__pycache__/\n*.pyc\n.mypy_cache/\n.tox/\nhtmlcov/\n.coverage\n.coverage.*\n.testmondata*\ninstance/\n/skeleton/flask_app/static/spa/\n"
 passed, failures = 0, []
+
+loader = importlib.machinery.SourceFileLoader("dev_sweep_mod", sweep)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+ds = importlib.util.module_from_spec(spec)
+loader.exec_module(ds)
 
 
 class Env:
     """One disposable repo (primary), a bare origin, and an isolated lease dir and pm2 home."""
 
+    seed = tempfile.TemporaryDirectory()
+
     def __init__(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
         self.repo, self.remote = self.tmp / "repo", self.tmp / "remote.git"
         self.env = {**os.environ, "DEV_LEASE_DIR": str(self.tmp / "leases"), "PM2_HOME": str(self.tmp / "pm2"),
-                    "GIT_AUTHOR_DATE": OLD, "GIT_COMMITTER_DATE": OLD, "HOME": str(self.tmp / "home")}
+                    "GIT_AUTHOR_DATE": OLD, "GIT_COMMITTER_DATE": OLD, "HOME": str(self.tmp / "home"),
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        seed = pathlib.Path(self.seed.name)
+        if (seed / "repo").exists():
+            shutil.copytree(seed / "repo", self.repo)
+            shutil.copytree(seed / "remote.git", self.remote)
+            self.git(self.repo, "remote", "set-url", "origin", str(self.remote))
+        else:
+            self.init_repos()
+            shutil.copytree(self.repo, seed / "repo")
+            shutil.copytree(self.remote, seed / "remote.git")
+
+    def init_repos(self):
         subprocess.run(["git", "init", "--bare", "-q", str(self.remote)], check=True)
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
         self.git(self.repo, "config", "user.email", "t@example.com")
         self.git(self.repo, "config", "user.name", "T")
         (self.repo / "f").write_text("one\n")
+        (self.repo / ".gitignore").write_text(PATTERNS)
+        # Tracked siblings keep Git from collapsing whole fixture directories into one entry.
+        for rel in ("skeleton/flask_app/static/app.css", "skeleton/app.py", "skeleton/pkg/mod.py"):
+            file = self.repo / rel
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("x")
         self.git(self.repo, "add", ".")
         self.git(self.repo, "commit", "-qm", "init")
         self.git(self.repo, "remote", "add", "origin", str(self.remote))
@@ -53,9 +80,24 @@ class Env:
             if (gitdir / rel).exists():
                 os.utime(gitdir / rel, (old, old))
 
-    def run(self, *args, env=None):
-        return subprocess.run([sys.executable, sweep, str(self.repo), *args], capture_output=True, text=True,
-                              env={**self.env, **(env or {})})
+    def run(self, *args, env=None, cli=False):
+        command = [sweep, str(self.repo), *args]
+        variables = {**self.env, **(env or {})}
+        if cli:
+            return subprocess.run([sys.executable, *command], capture_output=True, text=True, env=variables)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, variables, clear=True))
+            stack.enter_context(patch.object(ds, "LEFTOVER_PAUSE", 0))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            if not hasattr(self, "proc"):  # The running-process case exercises real lsof.
+                stack.enter_context(patch.object(ds, "process_cwds", return_value=[]))
+            try:
+                rc = ds.main(command[1:])
+            except SystemExit as error:
+                rc = error.code
+        return subprocess.CompletedProcess(command, rc, out.getvalue(), err.getvalue())
 
     def verdicts(self, *args, env=None):
         out = self.run("--json", *args, env=env)
@@ -101,7 +143,7 @@ v, data = e.verdicts()
 check("remove: clean, pushed, idle", v["done"]["verdict"] == "remove", json.dumps(v["done"]))
 check("primary kept", v["repo"]["verdict"] == "keep" and v["repo"]["reasons"] == ["primary checkout"], json.dumps(v["repo"]))
 check("totals", data["total"] == 2 and data["wouldRemove"] == 1 and data["wouldKeep"] == 1, json.dumps(data)[-80:])
-human = e.run().stdout.splitlines()
+human = e.run(cli=True).stdout.splitlines()
 check("human lines", human[0].startswith("keep: primary checkout\t") and human[1].startswith("remove\t")
       and human[-1] == "total 2, would remove 1, would keep 1", str(human))
 e.done()
@@ -201,7 +243,6 @@ expect_keep("recently active kept", lambda e: e.tree("fresh"), "idle only", age=
 def running(e):
     p = e.tree("busy")
     e.proc = subprocess.Popen(["sleep", "60"], cwd=p)
-    time.sleep(0.5)
     return p
 
 
@@ -251,26 +292,11 @@ e.done()
 
 
 SECRET = "TOPSECRET_VALUE_12345"
-PATTERNS = ".env*\nnode_modules/\n.fallow/\nnext-env.d.ts\nnotes.txt\n.claude/worktrees/\nshots/\nscratch/\ndist/\n.venv/\n__pycache__/\n*.pyc\n.mypy_cache/\n.tox/\nhtmlcov/\n.coverage\n.coverage.*\n.testmondata*\ninstance/\n/skeleton/flask_app/static/spa/\n"
 
 
-def ignoring(e, name, branch="feat", pushed=True):
-    """A tree whose repo ignores the usual generated paths, caches and env files."""
-    p = e.tree(name, branch, pushed=pushed)
-    (e.repo / ".gitignore").write_text(PATTERNS)
-    # tracked files beside the ignored ones, as in a real repo (a directory holding only ignored paths is reported whole)
-    (e.repo / "skeleton" / "pkg").mkdir(parents=True, exist_ok=True)
-    (e.repo / "skeleton" / "flask_app" / "static").mkdir(parents=True, exist_ok=True)
-    (e.repo / "skeleton" / "flask_app" / "static" / "app.css").write_text("x")
-    (e.repo / "skeleton" / "app.py").write_text("x")
-    (e.repo / "skeleton" / "pkg" / "mod.py").write_text("x")
-    e.git(e.repo, "add", ".")
-    e.git(e.repo, "commit", "-q", "--allow-empty", "-m", "ignore")
-    e.git(e.repo, "push", "-q", "origin", "main")
-    e.git(p, "merge", "-q", "main")
-    if pushed:
-        e.git(p, "push", "-q", "origin", branch)
-    return p
+def ignoring(e, name, branch="feat"):
+    # Ignore rules and tracked siblings are already in the commit on origin/main.
+    return e.tree(name, branch, pushed=False, commit=False)
 
 
 def with_files(name, files):
@@ -496,14 +522,24 @@ e.done()
 e = Env()
 t = e.tree("prompt")
 e.age(t)
+locked = e.tree("skip-status", "locked", pushed=False, commit=False)
+e.git(e.repo, "worktree", "lock", str(locked))
 real = shutil.which("git")
 (e.tmp / "bin").mkdir()
 fake = e.tmp / "bin" / "git"
-fake.write_text(f'#!/bin/sh\necho "$GIT_TERMINAL_PROMPT" >> "{e.tmp}/prompt.log"\nexec {real} "$@"\n')
+fake.write_text(f'''#!/bin/sh
+echo "$GIT_TERMINAL_PROMPT" >> "{e.tmp}/prompt.log"
+case "$*" in
+  *" status "*) echo "$*" >> "{e.tmp}/status.log" ;;
+esac
+exec "{real}" "$@"
+''')
 fake.chmod(0o755)
 out = e.run(env={"PATH": f"{e.tmp / 'bin'}:{os.environ['PATH']}", "GIT_TERMINAL_PROMPT": "1"})
 seen = set((e.tmp / "prompt.log").read_text().split())
 check("every git call runs with GIT_TERMINAL_PROMPT=0", seen == {"0"}, str(seen))
+scans = (e.tmp / "status.log").read_text().splitlines()
+check("only the eligible linked checkout is scanned for status", out.returncode == 0 and len(scans) == 1 and f"-C {t} " in scans[0], scans)
 e.done()
 
 # --- dry run and apply agree on submodules and oversized env files --------------------
@@ -621,11 +657,6 @@ finally:
 e.done()
 
 # bounds on the recursive delete, called directly
-loader = importlib.machinery.SourceFileLoader("dev_sweep_mod", sweep)
-spec = importlib.util.spec_from_loader("dev_sweep_mod", loader)
-ds = importlib.util.module_from_spec(spec)
-loader.exec_module(ds)
-ds.LEFTOVER_PAUSE = 0
 
 e = Env()
 check("delete refuses the primary checkout", ds.finish_leftover(str(e.repo), str(e.repo), "x")[0] == "keep" and e.repo.exists())
@@ -777,14 +808,14 @@ v, _ = e.verdicts()
 check("preserve file over 1 MB keeps the tree", v["bigpres"]["verdict"] == "keep", json.dumps(v["bigpres"]))
 e.done()
 
+e = Env()
 for key in ("generated", "preserve"):
     for bad in ("/abs/path", "../up", "a/../b", "", "a//b", "a/", "src/*.js"):
-        e = Env()
-        e.tree("t")
-        declare(e, key, bad)
+        e.git(e.repo, "config", f"devsweep.{key}", bad)
         out = e.run()
         check(f"malformed devsweep.{key} {bad!r} is fatal", out.returncode == 2 and f"devsweep.{key}" in out.stderr, f"{out.returncode} {out.stderr}")
-        e.done()
+    e.git(e.repo, "config", "--unset-all", f"devsweep.{key}")
+e.done()
 
 # --- review fixes: self-ignoring dirs and pattern names ------------------------------------------
 

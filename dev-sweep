@@ -44,7 +44,7 @@ globs, repeatable; an absolute path, `..` or empty value exits 2):
 remove`: never --force, never unlock, never clean or reset. After a removal its
 local branch is deleted with `git branch -d` (never -D) only when fully merged into
 the remote default branch; an unmerged branch stays. Before each removal --apply re-reads the tree's facts and re-checks
-everything. Facts come from `dev-scan worktrees`; this adds the checks it lacks.
+everything. Worktree discovery and Git readers are shared with dev-scan.
 
 If git drops a tree's registration but cannot delete all its files (for example
 Finder has the folder open), the tree has already passed every check, so --apply
@@ -55,7 +55,7 @@ unregistered leftover at <dir>: <error>`, counted as "partial N" in the totals,
 and the exit code is 3 so the nightly wrapper can raise it.
 
 Exit 0 when the sweep ran (keeps are normal), 3 when any tree ended `partial`. A real failure (not a primary
-checkout, fetch fails, dev-scan fails) exits 2 with a message on stderr.
+checkout, fetch fails, Git registration read fails) exits 2 with a message on stderr.
 
 DEV_LEASE_DIR and PM2_HOME are honored like dev-lease does, for tests.
 """
@@ -121,7 +121,7 @@ def git(path, *args):
 
 
 def load_scan():
-    """dev-scan as a module, for its single-tree git_facts used by the re-check."""
+    """Load dev-scan's Git readers without invoking its inventory command."""
     sys.dont_write_bytecode = True
     loader = importlib.machinery.SourceFileLoader("dev_scan", os.path.join(HERE, "dev-scan"))
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -289,23 +289,9 @@ def classify_ignored(wt):
     return list(dict.fromkeys(blockers)), list(dict.fromkeys(envs)), list(dict.fromkeys(large))
 
 
-def env_files(wt):
-    return classify_ignored(wt)[1]
-
-
-def ignored_blockers(wt):
-    return classify_ignored(wt)[0]
-
-
 def in_progress(gitdir):
     names = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer"]
     return [n for n in names if os.path.exists(os.path.join(gitdir, n))]
-
-
-def changed_files(wt):
-    lines = git(wt["dir"], "status", "--porcelain", "--untracked-files=all").split("\n")
-    names = [line[3:] for line in lines if line]
-    return ", ".join(names[:3]) + (f", +{len(names) - 3} more" if len(names) > 3 else "")
 
 
 SHARED_BRANCHES = {"main", "master", "dev", "develop", "staging", "production"}
@@ -336,25 +322,30 @@ def push_target(wt):
     return remote, None
 
 
-def evaluate(wt, state):
-    """(verdict, reasons) for one worktree. verdict: remove | push-then-remove | keep."""
+def evaluate(scan, wt, state):
+    """(verdict, reasons, env files) for one worktree."""
     reasons = []
     reg = state["regs"]
     if isinstance(reg, Unknown):
-        return "keep", [f"unknown: {reg}"]
+        return "keep", [f"unknown: {reg}"], []
     if wt["isMain"]:
-        return "keep", ["primary checkout"]
+        return "keep", ["primary checkout"], []
     entry = reg.get(wt["dir"])
     if entry is None:
-        return "keep", ["not registered with git"]
+        return "keep", ["not registered with git"], []
     if entry["locked"]:
-        return "keep", ["locked"]
+        return "keep", ["locked"], []
     if entry["prunable"]:
-        return "keep", ["prunable or missing"]
+        return "keep", ["prunable or missing"], []
 
     try:
-        if wt["changed"] or wt["untracked"]:
-            reasons.append(f"uncommitted: {wt['changed']} modified, {wt['untracked']} untracked ({changed_files(wt)})")
+        records = scan.status_records(wt["dir"], git)
+        if records:
+            untracked = sum(record.startswith("??") for record in records)
+            names = ", ".join(record[3:] for record in records[:3])
+            if len(records) > 3:
+                names += f", +{len(records) - 3} more"
+            return "keep", [f"uncommitted: {len(records) - untracked} modified, {untracked} untracked ({names})"], []
         gitdir = git(wt["dir"], "rev-parse", "--absolute-git-dir").strip()
         busy = in_progress(gitdir)
         if busy:
@@ -400,28 +391,30 @@ def evaluate(wt, state):
                 if any(inside(cwd, t) for t in tree_paths(wt["dir"])):
                     reasons.append(f"{label}: {' '.join(str(x) for x in item[:-1])}")
 
-        for rel in classify_ignored(wt)[2]:
-            reasons.append(f"env-named file too large to preserve: {rel}")
+        if reasons:
+            return "keep", reasons, []
         if any(line.startswith("160000 ") for line in git(wt["dir"], "ls-files", "--stage").split("\n")):
-            reasons.append("contains submodules (git refuses to remove the tree)")
-        blockers = ignored_blockers(wt)
+            return "keep", ["contains submodules (git refuses to remove the tree)"], []
+        # Only inspect ignored files when this checkout could otherwise be removed.
+        blockers, envs, large = classify_ignored({**wt, "ignored": scan.ignored_entries(wt["dir"], git)})
+        for rel in large:
+            reasons.append(f"env-named file too large to preserve: {rel}")
         if blockers:
             shown = ", ".join(blockers[:4]) + (f", +{len(blockers) - 4} more" if len(blockers) > 4 else "")
             reasons.append(f"ignored content not on the allowlist: {shown}")
     except (Unknown, OSError) as error:  # an unreadable path is an unknown fact, not a crash
         reasons.append(f"unknown: {error}")
-    return ("keep", reasons) if reasons else (action, [])
+    return ("keep", reasons, []) if reasons else (action, [], envs)
 
 
 # --- env preservation ---------------------------------------------------------
 
-def backup_env(repo, wt):
+def backup_env(repo, wt, files):
     """Copy each regular .env* file to $HOME/Backups/<repo>/worktree-env/<hash12>.env, verified.
 
     Raises Unknown on any failure so the tree is kept. Env contents are never
     printed: errors name paths, not bytes.
     """
-    files = env_files(wt)
     if not files:
         return
     folder = os.path.join(os.path.expanduser("~"), "Backups", os.path.basename(repo), "worktree-env")
@@ -464,12 +457,7 @@ def backup_env(repo, wt):
 
 def refreshed(scan, repo, wt):
     """The tree's facts and the live state, re-read from scratch."""
-    base = scan.git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    try:
-        facts = scan.git_facts(wt["dir"], base.strip() if base else None)
-    except SystemExit:
-        raise Unknown("dev-scan could not re-read the tree")
-    fresh = {**wt, **facts}
+    fresh = {**wt, **scan.head_facts(wt["dir"], git)}
     if fresh["head"] != wt["head"]:
         raise Unknown("HEAD moved during the sweep")
     return fresh, live_state(repo)
@@ -521,7 +509,7 @@ def remove_one(scan, repo, wt):
     """(result, reasons). Re-check, push if needed, unforced remove. Errors keep."""
     try:
         fresh, state = refreshed(scan, repo, wt)
-        verdict, reasons = evaluate(fresh, state)
+        verdict, reasons, files = evaluate(scan, fresh, state)
         if verdict == "keep":
             return "keep", [f"changed before removal: {'; '.join(reasons)}"]
         pushed = verdict == "push-then-remove"
@@ -533,11 +521,11 @@ def remove_one(scan, repo, wt):
             if out.returncode:
                 return "keep", [f"push failed: {out.stderr.strip().splitlines()[-1] if out.stderr.strip() else out.returncode}"]
             fresh, state = refreshed(scan, repo, wt)
-            verdict, reasons = evaluate(fresh, state)
+            verdict, reasons, files = evaluate(scan, fresh, state)
             if verdict != "remove":
                 return "keep", [f"push not confirmed: {'; '.join(reasons) or verdict}"]
         remote_name = push_target(fresh)[0] or "origin"  # read while the tree still exists
-        backup_env(repo, fresh)
+        backup_env(repo, fresh, files)
         out = run(["git", "-C", repo, "worktree", "remove", wt["dir"]])
         done = "pushed-and-removed" if pushed else "removed"
         if out.returncode or os.path.exists(wt["dir"]):
@@ -572,19 +560,21 @@ def sweep(repo, apply):
         if heads.returncode:
             die(f"git ls-remote failed for {remote}: {heads.stderr.strip()}")
         PR_HEADS.update(line.split("\t")[0] for line in heads.stdout.splitlines() if line)
-    scanned = run([os.path.join(HERE, "dev-scan"), "worktrees", repo])
-    if scanned.returncode:
-        die(f"dev-scan failed: {scanned.stderr.strip()}")
-    rows = json.loads(scanned.stdout)
+    scan = load_scan()
+    rows = scan.registered_worktrees(repo, read_git=git)
     if not rows or os.path.realpath(rows[0]["dir"]) != os.path.realpath(repo):
         die(f"{repo} is not the first worktree git lists; pass the primary checkout")
 
+    for wt in rows:
+        if not wt["isMain"]:
+            wt.update(scan.head_facts(wt["dir"], git))
+    rows.sort(key=lambda wt: (not wt["isMain"], -wt.get("lastCommit", 0)))
     state = live_state(repo)
     results = []
     for wt in rows:
-        verdict, reasons = evaluate(wt, state)
+        verdict, reasons, files = evaluate(scan, wt, state)
         results.append({"dir": wt["dir"], "branch": wt["branch"], "verdict": verdict, "reasons": reasons,
-                        "envFiles": len(env_files(wt)) if verdict != "keep" else 0})
+                        "envFiles": len(files)})
     if isinstance(state["regs"], Unknown):
         die(str(state["regs"]))
     scanned_dirs = {wt["dir"] for wt in rows}
@@ -593,7 +583,6 @@ def sweep(repo, apply):
             results.append({"dir": path, "branch": "", "verdict": "keep", "reasons": ["prunable or missing"], "envFiles": 0})
 
     if apply:
-        scan = load_scan()
         by_dir = {wt["dir"]: wt for wt in rows}
         for result in results:
             if result["verdict"] in ("remove", "push-then-remove"):
