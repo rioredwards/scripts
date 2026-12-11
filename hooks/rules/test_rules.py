@@ -211,13 +211,13 @@ class RulesTests(unittest.TestCase):
     def test_pr_summaries_keep_the_length_cap_and_override(self):
         body = "summary detail " * 120
         commands = [
-            f"gh pr create --body '{body}'",
-            f"gh pr edit 1 --body '{body}'",
+            f"gh pr create --body '$(pr-loc) {body}'",
+            f"gh pr edit 1 --body '$(pr-loc) {body}'",
             f"gh api repos/owner/repo/pulls -f body='{body}'",
             f"gh api --method PATCH repos/owner/repo/pulls/1 -f body='{body}'",
             f"gh api 'repos/owner/repo/pulls/1' -X PATCH -f body='{body}'",
-            "gh pr create --body-file /tmp/summary.md",
-            "gh pr edit 1 -F /tmp/summary.md",
+            "cd /tmp && pr-loc > /tmp/summary.md; gh pr create --body-file /tmp/summary.md",
+            "cd /tmp && pr-loc > /tmp/summary.md; gh pr edit 1 -F /tmp/summary.md",
         ]
         for agent, tool, key in (("claude", "Bash", "command"),
                                  ("codex", "exec_command", "cmd"),
@@ -230,7 +230,7 @@ class RulesTests(unittest.TestCase):
                     self.assertIn("pr-body", result.stdout)
                     payload["tool_input"][key] = "RIO_LONG_OK=1 " + command
                     self.assertNotIn('"permissionDecision": "deny"', self.run_hook("tool", payload, agent).stdout)
-            result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: "gh pr edit 1 --body 'Fix the import. Local checks pass.'"}}, agent)
+            result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: "gh pr edit 1 --body '$(pr-loc) Fix the import. Local checks pass.'"}}, agent)
             self.assertNotIn('"permissionDecision": "deny"', result.stdout)
 
     def test_pr_bodies_require_the_loc_table(self):
@@ -241,12 +241,18 @@ class RulesTests(unittest.TestCase):
             "gh pr edit 1 --body 'Fix the import.'",
             "gh pr edit 1 -b 'Fix the import.'",
             "gh pr edit 1 --title t --body='Fix.'",
+            "gh pr edit -b 'Fix the import.'",
+            "RIO_LONG_OK=1 gh pr edit 1 --body-file /tmp/summary.md",
+            "RIO_LONG_OK=1 gh pr edit 1 -F /tmp/summary.md",
+            "RIO_LONG_OK=1 gh pr create --title t --body-file /tmp/summary.md",
+            "echo pr-loc; gh pr create --title t --body 'mentions pr-loc only'",
         ]
         allowed = [
             "gh pr create --title t --body \"$(pr-loc)\n\nFix the import.\"",
             "gh pr edit 1 --body '| Subsystem | Lines |\n|---|---|\n| app | 3 |'",
             "gh pr edit 1 --add-label attn:glance",
             "gh pr edit 1 --title 'New title'",
+            "RIO_LONG_OK=1 cd /tmp && pr-loc > /tmp/summary.md && gh pr create --title t --body-file /tmp/summary.md",
             "gh pr view 1 --json body",
             "git commit -m 'pr create notes'",
         ]

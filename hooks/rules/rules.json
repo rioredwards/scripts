@@ -113,11 +113,11 @@
       "on": "tool",
       "match": {
         "tool": "^(Bash|exec_command|shell)$",
-        "input": "(?s)gh[[:space:]]+pr[[:space:]]+(create|edit[[:space:]].*[[:space:]](--body|-b)[=[:space:]])"
+        "input": "(?s)gh[[:space:]]+pr[[:space:]]+(create|edit[[:space:]]+(.*[[:space:]])?(--body|--body-file|-b|-F)[=[:space:]])"
       },
-      "unless": "pr-loc|\\| *Subsystem",
+      "unless": "(\\$\\(|`|[;&|(\\n]|^)[[:space:]]*pr-loc([[:space:]]|\\)|`|$)|\\| *Subsystem",
       "do": "deny",
-      "text": "BLOCKED: PR bodies open with the lines-changed table. Put $(pr-loc) at the top of the inline --body (or the table's `| Subsystem` header when editing), then a short plain-English paragraph, and re-run. A `gh pr edit` that changes no body (labels, title) is unaffected."
+      "text": "BLOCKED: PR bodies open with the lines-changed table. Put $(pr-loc) at the top of the inline --body (or run `pr-loc > file` in the same command before --body-file, or paste the `| Subsystem` table), then a short plain-English paragraph, and re-run. A `gh pr edit` that changes no body (labels, title) is unaffected."
     },
     {
       "id": "pr-attn-label",
