@@ -15,6 +15,7 @@ loader = importlib.machinery.SourceFileLoader("dev_sweep_mod", sweep)
 spec = importlib.util.spec_from_loader(loader.name, loader)
 ds = importlib.util.module_from_spec(spec)
 loader.exec_module(ds)
+scan = ds.load_scan()
 
 
 class Env:
@@ -32,7 +33,6 @@ class Env:
         if (seed / "repo").exists():
             shutil.copytree(seed / "repo", self.repo)
             shutil.copytree(seed / "remote.git", self.remote)
-            self.git(self.repo, "remote", "set-url", "origin", str(self.remote))
         else:
             self.init_repos()
             shutil.copytree(self.repo, seed / "repo")
@@ -52,7 +52,7 @@ class Env:
             file.write_text("x")
         self.git(self.repo, "add", ".")
         self.git(self.repo, "commit", "-qm", "init")
-        self.git(self.repo, "remote", "add", "origin", str(self.remote))
+        self.git(self.repo, "remote", "add", "origin", "../remote.git")
         self.git(self.repo, "push", "-qu", "origin", "main")
         self.git(self.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
@@ -105,6 +105,18 @@ class Env:
         data = json.loads(out.stdout)
         return {pathlib.Path(w["dir"]).name: w for w in data["worktrees"]}, data
 
+    def decision(self, path, env=None):
+        # Policy cases on a freshly seeded repo have no remote updates to fetch.
+        with patch.dict(os.environ, {**self.env, **(env or {})}, clear=True), \
+             patch.object(ds, "process_cwds", return_value=[]), \
+             patch.object(ds, "EXTRA_GENERATED", set()), patch.object(ds, "PRESERVE", set()), \
+             patch.object(ds, "PR_HEADS", set()):
+            row = next(row for row in scan.registered_worktrees(str(self.repo), read_git=ds.git)
+                       if row["dir"] == str(path))
+            row.update(scan.head_facts(row["dir"], ds.git))
+            verdict, reasons, _ = ds.evaluate(scan, row, ds.live_state(str(self.repo)))
+        return {"verdict": verdict, "reasons": reasons}
+
     def state(self):
         return (self.git(self.repo, "worktree", "list", "--porcelain"), self.git(self.repo, "for-each-ref"),
                 subprocess.check_output(["git", "-C", str(self.remote), "for-each-ref"], text=True))
@@ -121,14 +133,18 @@ def check(name, condition, detail=""):
         failures.append(f"{name}: {detail}")
 
 
-def expect_keep(name, setup, needle, age=True, env_for=None):
+def expect_keep(name, setup, needle, age=True, env_for=None, refresh=False):
     e = Env()
     try:
         path = setup(e)
         if age:
             e.age(path)
-        v, _ = e.verdicts(env=env_for(e) if env_for else None)
-        row = v[path.name]
+        env = env_for(e) if env_for else None
+        if refresh:
+            v, _ = e.verdicts(env=env)
+            row = v[path.name]
+        else:
+            row = e.decision(path, env=env)
         check(name, row["verdict"] == "keep" and any(needle in r for r in row["reasons"]), json.dumps(row))
     finally:
         e.done()
@@ -155,11 +171,11 @@ v, _ = e.verdicts()
 check("push-then-remove: named branch, not on remote", v["ahead"]["verdict"] == "push-then-remove", json.dumps(v["ahead"]))
 e.done()
 
-expect_keep("locked kept", lambda e: (lambda p: (e.git(e.repo, "worktree", "lock", str(p)), p)[1])(e.tree("lk")), "locked")
+expect_keep("locked kept", lambda e: (lambda p: (e.git(e.repo, "worktree", "lock", str(p)), p)[1])(e.tree("lk", pushed=False, commit=False)), "locked")
 
 
 def dirty(e):
-    p = e.tree("dirty")
+    p = e.tree("dirty", pushed=False, commit=False)
     (p / "f").write_text("changed\n")
     return p
 
@@ -168,7 +184,7 @@ expect_keep("modified file kept", dirty, "1 modified")
 
 
 def untracked(e):
-    p = e.tree("untracked")
+    p = e.tree("untracked", pushed=False, commit=False)
     (p / "new.txt").write_text("x")
     return p
 
@@ -177,7 +193,7 @@ expect_keep("untracked file kept", untracked, "new.txt")
 
 
 def rebase(e):
-    p = e.tree("rebasing")
+    p = e.tree("rebasing", pushed=False, commit=False)
     (pathlib.Path(e.git(p, "rev-parse", "--absolute-git-dir")) / "rebase-merge").mkdir()
     return p
 
@@ -186,7 +202,7 @@ expect_keep("rebase in progress kept", rebase, "rebase-merge")
 
 
 def merging(e):
-    p = e.tree("merging")
+    p = e.tree("merging", pushed=False, commit=False)
     (pathlib.Path(e.git(p, "rev-parse", "--absolute-git-dir")) / "MERGE_HEAD").write_text(e.git(p, "rev-parse", "HEAD") + "\n")
     return p
 
@@ -195,7 +211,7 @@ expect_keep("merge in progress kept", merging, "MERGE_HEAD")
 
 
 def stashed(e):
-    p = e.tree("stashed")
+    p = e.tree("stashed", pushed=False, commit=False)
     (p / "f").write_text("work in progress\n")
     e.git(p, "stash")
     return p
@@ -227,7 +243,7 @@ def rejected(e):
     return p
 
 
-expect_keep("push that would be rejected kept", rejected, "push would be rejected")
+expect_keep("push that would be rejected kept", rejected, "push would be rejected", refresh=True)
 
 
 def no_remote(e):
@@ -237,7 +253,7 @@ def no_remote(e):
 
 
 expect_keep("no remote to push to kept", no_remote, "no remote origin")
-expect_keep("recently active kept", lambda e: e.tree("fresh"), "idle only", age=False)
+expect_keep("recently active kept", lambda e: e.tree("fresh", pushed=False, commit=False), "idle only", age=False)
 
 
 def running(e):
@@ -259,7 +275,7 @@ e.done()
 
 
 def with_pm2(e):
-    p = e.tree("served")
+    p = e.tree("served", pushed=False, commit=False)
     (e.tmp / "pm2").mkdir()
     (e.tmp / "pm2" / "pm2.pid").write_text(str(os.getpid()))
     (e.tmp / "bin").mkdir()
@@ -275,7 +291,7 @@ expect_keep("pm2 process kept", with_pm2, "pm2 process: web",
 
 def lease(expires):
     def setup(e):
-        p = e.tree("leased")
+        p = e.tree("leased", pushed=False, commit=False)
         (e.tmp / "leases").mkdir()
         (e.tmp / "leases" / ("a" * 32 + ".json")).write_text(json.dumps({"name": "dev-x", "cwd": str(p), "expires": expires}))
         return p
@@ -316,7 +332,7 @@ expect_keep("non-empty nested .claude/worktrees kept", with_files("nest", {".cla
 
 def marker(name):
     def setup(e):
-        p = e.tree(name)
+        p = e.tree(name, pushed=False, commit=False)
         (pathlib.Path(e.git(p, "rev-parse", "--absolute-git-dir")) / name).write_text("x")
         return p
     return setup
@@ -576,7 +592,7 @@ def unknown_default(e):
     return p
 
 
-expect_keep("unknown remote default branch keeps an unpushed tree", unknown_default, "remote default branch unknown")
+expect_keep("unknown remote default branch keeps an unpushed tree", unknown_default, "remote default branch unknown", refresh=True)
 
 e = Env()
 hook = e.repo / ".git" / "hooks" / "pre-push"

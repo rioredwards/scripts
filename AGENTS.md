@@ -10,7 +10,7 @@
 
 ## Tests
 
-Match the number and rigor of tests to the consequences of a failure. The target for the full suite (`sh tests/run-all.sh`) is under five seconds.
+Match the number and rigor of tests to the consequences of a failure. Aim for the full suite (`sh tests/run-all.sh`) to finish within 30 seconds on the Mac Mini, 45 seconds on the MacBook, and three minutes under scheduled Tool Check. Keep real Git coverage for worktree removal, ignored data, backups and races. Trim repeated setup and overlapping checks when the suite grows.
 
 For a small change, run the matching test or a smoke check of the changed behavior. Run the full suite for changes to the shared hook runner or behavior spanning several tools. The nightly `tool-check` also runs it. Add shell tests as `tests/<name>-test.sh`.
 

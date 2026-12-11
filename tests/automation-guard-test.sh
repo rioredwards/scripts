@@ -40,8 +40,16 @@ with tempfile.TemporaryDirectory() as directory:
         assert not list(markers.iterdir()), command
         assert not calls.exists(), command
 
-    for command in [
-        'open -a Safari', 'env FOO=1 /usr/bin/open -a Safari',
+    # Exercise command-keyed completion once. The other commands test classification.
+    hook('PreToolUse', 'open -a Safari')
+    assert len(list(markers.iterdir())) == 1
+    assert calls.read_text().splitlines()[-1] == 'start 300'
+    hook('PostToolUse', 'open -a Safari')
+    assert not list(markers.iterdir())
+    assert calls.read_text().splitlines()[-1] == 'stop'
+
+    for count, command in enumerate([
+        'env FOO=1 /usr/bin/open -a Safari',
         'open file.txt && rg -n pattern file',
         "echo 'open -a Safari'; open file.txt",
         'echo hi && open "hammerspoon://test"', 'open "/Applications/Safari.app"',
@@ -50,13 +58,13 @@ with tempfile.TemporaryDirectory() as directory:
         'while cliclick p; do sleep 1; done', 'sudo -u rio cliclick p',
         'sudo -n -u rio /usr/bin/open -a Safari',
         'osascript -e \'tell application "System Events" to keystroke "a"\'',
-    ]:
+    ], start=1):
         hook('PreToolUse', command)
-        assert len(list(markers.iterdir())) == 1, command
+        assert len(list(markers.iterdir())) == count, command
         assert calls.read_text().splitlines()[-1] == 'start 300'
-        hook('PostToolUse', command)
-        assert not list(markers.iterdir()), command
-        assert calls.read_text().splitlines()[-1] == 'stop'
+    hook('Stop')
+    assert not list(markers.iterdir())
+    assert calls.read_text().splitlines()[-1] == 'stop'
 
     # Native CUA calls are GUI automation even without shell-like code.
     for tool in ['mcp__cua_repl.js', 'mcp__cua_repl__js']:
@@ -83,7 +91,7 @@ with tempfile.TemporaryDirectory() as directory:
     before = calls.read_text()
     hook('PreToolUse', 'open -a Safari', tool='other_tool', field='code')
     assert calls.read_text() == before
-    for event in ['Stop', 'SessionEnd', 'SubagentStop']:
+    for event in ['SessionEnd', 'SubagentStop']:
         hook('PreToolUse', 'open -a Safari')
         hook(event)
         assert not list(markers.iterdir())

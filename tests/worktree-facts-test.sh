@@ -45,9 +45,11 @@ with tempfile.TemporaryDirectory() as tmp:
     git(work, 'mv', 'tracked', 'renamed')
     assert row()['changed'] == 1, 'rename source must not count as a second change'
     git(work, 'commit', '-qm', 'unfinished commit')
-    assert row()['unpushed'] == row()['ahead'] == 1
+    committed = row()
+    assert committed['unpushed'] == committed['ahead'] == 1
     git(work, 'push', '-qu', 'origin', 'done')
-    assert row()['unpushed'] == 0 and row()['ahead'] == 1, 'pushed is not merged'
+    pushed = row()
+    assert pushed['unpushed'] == 0 and pushed['ahead'] == 1, 'pushed is not merged'
     git(repo, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD')
     unknown = row()
     assert unknown['ahead'] is None and unknown['unpushed'] is None

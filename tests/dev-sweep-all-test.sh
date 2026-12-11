@@ -45,6 +45,7 @@ sys.exit(code)
 
 class Env:
     template = None
+    repo_seed = None
 
     def __init__(self, stale=False):
         self.stale = stale
@@ -90,10 +91,12 @@ class Env:
                     "DEV_SWEEP_BIN": str(self.fake), "DEV_SWEEP_MARKER": str(self.marker), "FAKE_CALLS": str(self.calls)}
 
     def repo(self, path, extra):
-        path.mkdir(parents=True)
+        if Env.repo_seed is None:
+            Env.repo_seed = pathlib.Path(tempfile.mkdtemp()).resolve()
+            subprocess.run(["git", "init", "-q", "-b", "main", str(Env.repo_seed)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(Env.repo_seed), "-c", "user.email=t@e.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "i"], check=True, capture_output=True)
+        shutil.copytree(Env.repo_seed, path)
         g = lambda *a, cwd=path: subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True)
-        g("init", "-q", "-b", "main")
-        g("-c", "user.email=t@e.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "i")
         for i in range(extra):
             g("worktree", "add", "-qb", f"w{i}", str(self.tmp / "wt" / f"{path.name}-{i}"))
 
@@ -361,6 +364,7 @@ check("corrupt state fails loud: exit 1, error in log, failure line, no stale as
 e.done()
 
 shutil.rmtree(Env.template, ignore_errors=True)
+shutil.rmtree(Env.repo_seed, ignore_errors=True)
 
 if failures:
     print("dev-sweep-all FAILED:\n  " + "\n  ".join(failures))

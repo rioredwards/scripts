@@ -20,6 +20,8 @@ class Trial(unittest.TestCase):
         self.assertEqual(p.returncode,0,p.stderr)
         return json.loads(p.stdout) if p.stdout.strip() else None
     def enable(self): self.call('enable', int(time.time())+3600)
+    def status(self):
+        return json.loads((self.home/'.local/state/spin-check-trial.json').read_text())
     def seed(self, sessions):
         state = self.home/'.local/state/spin-check-trial.json'
         data = json.loads(state.read_text()); data['sessions'] = sessions
@@ -44,13 +46,13 @@ class Trial(unittest.TestCase):
         self.assertIsNone(self.call())
         result=self.call()
         self.assertIn('spin-check-review.md',result['hookSpecificOutput']['additionalContext'])
-        status=self.call('status'); pending=status['sessions']['root']['pending']
+        status=self.status(); pending=status['sessions']['root']['pending']
         self.seed({'root': dict(self.session(), last_fire=int(time.time()), pending=pending)})
         self.assertIsNone(self.call())
         self.call(payload=dict(self.payload,hook_event_name='UserPromptSubmit'))
-        self.assertEqual(self.call('status')['sessions']['root']['pending'],pending)
+        self.assertEqual(self.status()['sessions']['root']['pending'],pending)
         self.call('result','root',pending,'pass','native reviewer transcript: test')
-        self.assertIsNone(self.call('status')['sessions']['root']['pending'])
+        self.assertIsNone(self.status()['sessions']['root']['pending'])
     def test_delegates_do_not_start_reviews(self):
         self.enable()
         self.seed({'root': self.session()})
@@ -58,7 +60,7 @@ class Trial(unittest.TestCase):
         transcript=self.home/'child.jsonl'
         transcript.write_text(json.dumps({'type':'session_meta','payload':{'source':{'subagent':{'thread_spawn':{'parent_thread_id':'root'}}}}})+'\n')
         self.assertIsNone(self.call(payload=dict(self.payload,transcript_path=str(transcript))))
-        self.assertEqual(self.call('status')['sessions']['root']['count'],19)
+        self.assertEqual(self.status()['sessions']['root']['count'],19)
     def fire_with(self, extra):
         self.seed({extra['session_id']: self.session()})
         return self.call(payload=dict(self.payload,**extra))
@@ -82,7 +84,7 @@ class Trial(unittest.TestCase):
         self.seed({'root': self.session()})
         for name, extra in skipped.items():
             self.assertIsNone(self.call(payload=dict(self.payload,**extra)), name)
-            self.assertEqual(self.call('status')['sessions']['root']['count'],19, name)
+            self.assertEqual(self.status()['sessions']['root']['count'],19, name)
         counted = dict(transcript_path=transcript('d.jsonl', claude('<scheduled-task name="x">'), claude('fix the bug please'), tool))
         counted2 = dict(transcript_path=transcript('e.jsonl', codex('automation_heartbeat_scheduled'), codex('composer')))
         for sid, extra in (('r1',counted), ('r2',counted2)):
@@ -91,7 +93,7 @@ class Trial(unittest.TestCase):
         self.enable()
         self.seed({str(i): self.session(count=0, touched=i) for i in range(64)})
         self.call(payload=dict(self.payload,session_id='new'))
-        self.assertLessEqual(len(self.call('status')['sessions']),64)
+        self.assertLessEqual(len(self.status()['sessions']),64)
         self.call('disable'); self.assertIsNone(self.fire())
 unittest.main()
 PY

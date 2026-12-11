@@ -92,9 +92,9 @@ class Guard(unittest.TestCase):
         self.assertFalse(self.shell("gh api repos/owner/repo/issues/1/labels"))
 
     def test_cli_boolean_flags(self):
-        for flag in ("--remove-milestone", "--remove-parent", "--remove-type"):
-            self.assertTrue(self.shell(f"gh issue edit 1 -R owner/repo {flag} --remove-label P1"))
-            self.assertFalse(self.shell(f"gh issue edit 1 -R owner/repo {flag}"))
+        command = "gh issue edit 1 -R owner/repo --remove-milestone --remove-parent --remove-type"
+        self.assertFalse(self.shell(command))
+        self.assertTrue(self.shell(command + " --remove-label P1"))
 
     def test_multi_target_rejected(self):
         self.state = {"labels": [{"name": "P2"}], "body": f"Priority source: agent (P2). Session: {SID}"}
@@ -102,7 +102,6 @@ class Guard(unittest.TestCase):
 
     def test_final_raw_api_and_mixed_write(self):
         for command in ("gh api -X DELETE repos/owner/repo/issues/1/labels/P1",
-                        "gh api -X PATCH repos/owner/repo/issues/1",
                         "gh api -X PATCH 'repos/owner/repo/issues/1'",
                         "gh issue edit 1 -R owner/repo --add-label Ready; gh api -X DELETE repos/owner/repo/issues/1/labels/P1"):
             self.assertTrue(self.shell(command), command)
@@ -120,15 +119,11 @@ class Guard(unittest.TestCase):
         body = self.bin / "body.md"
         body.write_text(f"new plan\n\n{RECORD}")
         for command in (
-            "gh issue edit 1 -R owner/repo --title 'fix(x): new title'",
-            f"gh issue edit 1 -R owner/repo --body-file {body}",
             f"gh issue edit https://github.com/owner/repo/issues/1 --title t --body-file {body}",
             f"gh issue edit 1 -R owner/repo --body-file {body} 2>&1 | tail -2",
             "gh issue edit 1 -R owner/repo --add-label Ready >/dev/null && echo ok",
-            "gh issue edit 1 -R owner/repo --add-label Ready &>/dev/null; echo ok",
-            "gh issue edit 1 -R owner/repo --add-label Ready > out.txt 2>err.txt",
+            "gh issue edit 1 -R owner/repo --add-label Ready &> out.txt 2>err.txt; echo ok",
             "gh issue edit 1 \\\n  -R owner/repo \\\n  --title t",
-            "gh issue edit 1 -R owner/repo --title t\ngh issue view 1 -R owner/repo",
         ):
             self.assertFalse(self.shell(command), command)
 
