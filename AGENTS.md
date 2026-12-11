@@ -10,7 +10,9 @@
 
 ## Tests
 
-For a small change, run the matching test or a smoke check of the changed behavior. Aim for under five seconds. Run `sh tests/run-all.sh` for changes to the shared hook runner or behavior spanning several tools. The nightly `tool-check` also runs the full suite. Add shell tests as `tests/<name>-test.sh`.
+Match the number and rigor of tests to the consequences of a failure. The target for the full suite (`sh tests/run-all.sh`) is under five seconds.
+
+For a small change, run the matching test or a smoke check of the changed behavior. Run the full suite for changes to the shared hook runner or behavior spanning several tools. The nightly `tool-check` also runs it. Add shell tests as `tests/<name>-test.sh`.
 
 A new executable in `~/scripts` or `~/tools` needs a `tool-inventory` line (check command or `skip: reason`), or the daily `tool-check` reports it.
 
