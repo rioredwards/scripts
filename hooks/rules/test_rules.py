@@ -1246,6 +1246,14 @@ class RulesTests(unittest.TestCase):
                 out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp})
                 self.assertNotIn("utils:grumbo", out.stdout)
 
+    def test_system_search_heading_arrow_is_not_redirect(self):
+        reads = 'cd ~/dev/agent-skills/plugins && echo "== refs from core skills (file -> target)"; grep -r pattern core/skills'
+        writes = 'cd ~/dev/agent-skills/ && echo "file -> target" > note.md'
+        for cmd, expected in ((reads, False), (writes, True)):
+            with self.subTest(command=cmd):
+                result = self.run_hook("tool", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+                self.assertEqual("system-changes-via-skill-bash" in result.stdout, expected)
+
     def test_dotfiles_shell_writes_route_to_system_skill(self):
         """Shell writes into ~/.dotfiles (incl. symlinks) get the nudge; reads do not."""
         hit = [

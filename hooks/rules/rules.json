@@ -144,7 +144,7 @@
       "on": "tool",
       "match": {
         "tool": "^Bash$",
-        "input": "(?s)^(?=.*((^|[^[:alnum:]_.-])agent-skills/|(^|[^[:alnum:]_.-])\\.dotfiles([/;&[:space:]]|$)|hooks/rules([/;&[:space:]]|$)|\\.agents/AGENTS\\.md)).*(<<|>>|sed[[:space:]]+-i|mv[[:space:]]|ln[[:space:]]|jq[^|;&]*>|(echo|printf)[^|>;&]*>(?![[:space:]]*/dev/null([^[:alnum:]_./-]|$)))"
+        "input": "(?s)^(?=.*((^|[^[:alnum:]_.-])agent-skills/|(^|[^[:alnum:]_.-])\\.dotfiles([/;&[:space:]]|$)|hooks/rules([/;&[:space:]]|$)|\\.agents/AGENTS\\.md)).*(<<|>>|sed[[:space:]]+-i|mv[[:space:]]|ln[[:space:]]|jq[^|;&]*>|(echo|printf)([^|>;&]|->)*(?<!-)>(?![[:space:]]*/dev/null([^[:alnum:]_./-]|$)))"
       },
       "do": "remind",
       "text": "This shell command writes into Rio's agentic system (skills, ledger, hooks, agent rules, dotfiles). All system changes go through the `utils:grumbo` skill, invoke it FIRST if you haven't since this session started or was last compacted (compaction drops its rules)."
