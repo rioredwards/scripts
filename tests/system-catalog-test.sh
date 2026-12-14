@@ -125,11 +125,31 @@ def t3_db(tasks):
         os.remove(T3_DB)
     db = sqlite3.connect(T3_DB)
     db.execute("CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY, title TEXT, prompt TEXT, enabled INTEGER, schedule_json TEXT, "
-               "next_run_at TEXT, last_run_at TEXT, last_run_status TEXT, last_run_error TEXT, webhook_token TEXT, webhook_secret TEXT)")
+               "next_run_at TEXT, last_run_at TEXT, last_run_status TEXT, last_run_error TEXT, webhook_token TEXT, webhook_secret TEXT, "
+               "thread_id TEXT, last_run_webhook_delivery_id TEXT)")
+    db.execute("CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, ordinal INTEGER, payload_json TEXT)")
+    db.execute("CREATE TABLE orchestration_v2_projection_messages (run_id TEXT, role TEXT, streaming INTEGER, created_at TEXT, payload_json TEXT)")
+
+    def answer(run_id, thread_id, ordinal, message_id, text):
+        db.execute("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?,?,?)",
+                   (run_id, thread_id, "completed", ordinal, json.dumps({"userMessageId": message_id})))
+        db.execute("INSERT INTO orchestration_v2_projection_messages VALUES (?,?,?,?,?)",
+                   (run_id, "assistant", 0, iso(0), json.dumps({"text": text})))
+
     for i, (title, enabled, schedule, status, last_h, next_h, error) in enumerate(tasks):
-        db.execute("INSERT INTO scheduled_tasks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                   ("t%d" % i, title, "Prompt for " + title, enabled, json.dumps(schedule), None if next_h is None else iso(next_h),
-                    None if last_h is None else iso(last_h), status, error, T3_SECRET, T3_SECRET))
+        task_id, thread_id = f"t{i}", f"thread:project:p:t{i}"
+        delivery = "delivery:example" if title == "T3 hook" else None
+        db.execute("INSERT INTO scheduled_tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (task_id, title, "Prompt for " + title, enabled, json.dumps(schedule), None if next_h is None else iso(next_h),
+                    None if last_h is None else iso(last_h), status, error, T3_SECRET, T3_SECRET, thread_id, delivery))
+        if title in {"T3 weekly", "T3 hook", "T3 false green"}:
+            fired = int(NOW_MS + last_h * 3600000)
+            prefix = f"scheduled-task-message:{task_id}:"
+            suffix = f"webhook:{delivery}" if delivery else f"{fired}:manual"
+            answer(f"old-{i}", thread_id, 1, prefix + f"{fired - 1000}:scheduled", "AUTOMATION ERROR: old attempt")
+            text = "AUTOMATION ERROR (Audit): example failure" if title == "T3 false green" else "Complete. Reviewed the AUTOMATION ERROR convention."
+            answer(f"run-{i}", thread_id, 2, prefix + suffix, text)
+            answer(f"chat-{i}", thread_id, 3, f"interactive-message-{i}", "Unrelated later discussion.")
     db.commit()
     db.close()
 
@@ -141,6 +161,8 @@ T3_TASKS = [
     ("T3 failed", 1, {"type": "interval", "everyMs": 3600000}, "failed", -1, 0.5, "boom: no thread\nsecond line"),
     ("T3 off", 0, {"type": "webhook"}, "never", None, None, None),
     ("T3 hook", 1, {"type": "webhook", "signature": None}, "succeeded", -2, None, None),
+    ("T3 false green", 1, {"type": "fixed_time", "timeOfDay": "01:30"}, "succeeded", -1, 8, None),
+    ("T3 missing answer", 1, {"type": "fixed_time", "timeOfDay": "01:30"}, "succeeded", -1, 8, None),
     ("T3 busy", 1, {"type": "once", "runAt": "2026-11-19T03:00:00.000Z"}, "running", -0.1, None, None),
 ]
 t3_db(T3_TASKS)
@@ -212,6 +234,10 @@ check(t3("T3 failed")["health"] == "failing" and "boom: no thread" in t3("T3 fai
       and t3("T3 failed")["trigger"] == "T3 Code: every 60 min", "T3 task whose latest run failed is failing with the first error line")
 check(t3("T3 off")["reason"] == "disabled" and t3("T3 off")["health"] == "not checked", "disabled T3 task is not checked")
 check(t3("T3 hook")["health"] == "ok" and t3("T3 hook")["trigger"] == "T3 Code: webhook", "webhook T3 task that last succeeded is ok")
+check(t3("T3 false green")["health"] == "failing" and "reported AUTOMATION ERROR" in t3("T3 false green")["reason"],
+      "an explicit error from the latest scheduled attempt overrides scheduler success")
+check(t3("T3 missing answer")["health"] == "not checked" and "answer unavailable" in t3("T3 missing answer")["reason"],
+      "success without the exact run's answer is unverified")
 check(t3("T3 busy")["health"] == "not checked" and "running" in t3("T3 busy")["reason"], "running T3 task is not failing")
 check(T3_SECRET not in open(OUT).read(), "T3 webhook tokens never reach the catalog")
 check(by[("pm2 process", "up")]["health"] == "ok" and by[("pm2 process", "down")]["health"] == "failing", "pm2 health")

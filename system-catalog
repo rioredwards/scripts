@@ -7,7 +7,7 @@
 Entry: name, kind, where, trigger, goal (may be empty), health (ok | failing | not checked), reason,
 lastAudited (empty until the nightly audit exists). Health comes from tool-check's latest log (tools,
 launchd jobs, Claude Desktop scheduled tasks), `pm2 jlist`, ~/.t3/userdata/statev2.sqlite (T3 Code scheduled tasks:
-latest run status, and a run overdue by 15 minutes) and ~/.codex/sqlite/codex.db (nightly jobs: latest run vs the
+latest run status and reported errors, and a run overdue by 15 minutes) and ~/.codex/sqlite/codex.db (nightly jobs: latest run vs the
 window its schedule implies); other kinds are "not checked". An unreadable source
 exits 1 and leaves the old file untouched, except that a PM2 timeout is recorded in sources.pm2
 and the other sources are published. Daily 03:40 via launchd com.rioredwards.system-catalog.
@@ -207,6 +207,36 @@ def t3_trigger(s, title):
 def iso_ms(text):
     return int(datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000)
 
+
+def t3_reported_outcome(db, task_id, thread_id, last_at, delivery_id):
+    """True for a reported error, False for another final answer, None when unverified."""
+    if not thread_id or not last_at:
+        return None
+    # A thread may hold several scheduled runs plus interactive turns. Match the
+    # scheduler's launch message, which identifies the exact attempt in that thread.
+    prefix = f"scheduled-task-message:{task_id}:"
+    if delivery_id:
+        message_ids = (f"{prefix}webhook:{delivery_id}",) * 2
+    else:
+        fired = iso_ms(last_at)
+        message_ids = (f"{prefix}{fired}:scheduled", f"{prefix}{fired}:manual")
+    row = db.execute("""
+        SELECT json_extract(m.payload_json, '$.text')
+        FROM orchestration_v2_projection_runs r
+        JOIN orchestration_v2_projection_messages m ON m.run_id = r.run_id
+        WHERE r.thread_id = ? AND r.status = 'completed' AND json_valid(r.payload_json)
+          AND json_extract(r.payload_json, '$.userMessageId') IN (?, ?)
+          AND m.role = 'assistant' AND m.streaming = 0
+          AND trim(json_extract(m.payload_json, '$.text')) <> ''
+        ORDER BY r.ordinal DESC, m.created_at DESC, m.rowid DESC
+        LIMIT 1
+    """, (thread_id, *message_ids)).fetchone()
+    if not row:
+        return None
+    first_line = row[0].lstrip().partition("\n")[0]
+    return bool(re.match(r"^AUTOMATION ERROR(?:\s*[:(]|\s*$)", first_line))
+
+
 def t3_tasks():
     """T3 Code scheduled tasks, read-only from its state database. Never reads webhook tokens or secrets."""
     path = p(".t3/userdata/statev2.sqlite")
@@ -214,14 +244,20 @@ def t3_tasks():
         raise SystemExit("ERROR: T3 Code database missing: " + tilde(path))
     try:
         db = open_ro(path)
-        rows = db.execute("SELECT title, prompt, enabled, schedule_json, last_run_status, last_run_at, next_run_at, "
-                          "last_run_error FROM scheduled_tasks ORDER BY title").fetchall()
-        db.close()
+        try:
+            rows = db.execute("SELECT title, prompt, enabled, schedule_json, last_run_status, last_run_at, next_run_at, "
+                              "last_run_error, task_id, thread_id, last_run_webhook_delivery_id "
+                              "FROM scheduled_tasks ORDER BY title").fetchall()
+            outcomes = {task_id: t3_reported_outcome(db, task_id, thread_id, last_at, delivery_id)
+                        for _, _, enabled, _, status, last_at, _, _, task_id, thread_id, delivery_id in rows
+                        if enabled and status == "succeeded"}
+        finally:
+            db.close()
     except sqlite3.Error as e:
         raise SystemExit("ERROR: %s: %s (%s)" % (tilde(path), e, open_facts(path)))
     now = int(os.environ.get("SYSTEM_CATALOG_NOW") or time.time()) * 1000
     out = []
-    for title, prompt, enabled, schedule, status, last_at, next_at, error in rows:
+    for title, prompt, enabled, schedule, status, last_at, next_at, error, task_id, _, _ in rows:
         trig = t3_trigger(json.loads(schedule), title)
         ago = "%dh ago" % ((now - iso_ms(last_at)) // 3600000) if last_at else ""
         h = UNCHECKED
@@ -229,12 +265,17 @@ def t3_tasks():
             why = "disabled"
         elif status == "failed":
             h, why = FAIL, "latest run failed (%s): %s" % (ago, (error or "no error text").strip().splitlines()[0][:120])
+        elif outcomes.get(task_id) is True:
+            h, why = FAIL, "latest run reported AUTOMATION ERROR (%s)" % ago
         elif status == "running":
             why = "running now"
         elif next_at and now - iso_ms(next_at) > QUIET_LIMIT_S * 1000:
             h, why = FAIL, "missed its run due %s UTC (is T3 Code running?)" % next_at[:16].replace("T", " ")
         elif status == "succeeded":
-            h, why = OK, "last run " + ago
+            if outcomes[task_id] is None:
+                why = "T3 reported success (%s); latest run answer unavailable" % ago
+            else:
+                h, why = OK, "last run " + ago
         elif status == "never":
             why = "new: first run not due yet"
         else:
