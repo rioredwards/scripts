@@ -470,7 +470,7 @@
         "content": "(?s)(?=.*[\"',(]note\\\\?[\"',)])(?=.*(?i:updatecells|batch_?update|update_spreadsheet))|\\.setNotes?\\(|(?:update|insert)_notes?\\("
       },
       "do": "remind",
-      "text": "You're writing a spreadsheet cell note. Keep it short and true after the cells change. Put changing rates, counts, totals, and pending or confirmed status in sheet cells that show the current state. Use the note for durable guidance or a labeled source. Keep the audit trail in your report. Skip the note if it adds nothing. See ui:sheets ref/copy.md."
+      "text": "You're writing a spreadsheet cell note. Read the cell notes guidance in core:present (ref/sheets-copy.md) before editing."
     },
     {
       "id": "tooling-must-still-run",
