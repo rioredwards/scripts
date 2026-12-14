@@ -406,7 +406,7 @@ class RulesTests(unittest.TestCase):
                 (create, {"title": "| Subsystem |", "body": "Fix."}, "pr-loc-table"),
                 (create, {"body": table + "Fix."}, None),
                 (create, {"body": ask_then_table}, None),
-                (create, {"body": wrapped_ask_then_table}, None),
+                (create, {"body": wrapped_ask_then_table}, "pr-loc-table"),
                 (edit, {"title": "New title"}, None),
                 (edit, {"body": ""}, "pr-loc-table"),
                 (edit, {"body": table + "RIO_LONG_OK=1 word " * 201}, "pr-body-cap"),
@@ -416,6 +416,8 @@ class RulesTests(unittest.TestCase):
                     result = self.run_hook("tool", {"tool_name": tool, "tool_input": args}, "codex")
                     if rule:
                         self.assertIn(f"[rule: {rule}]", result.stdout)
+                        if rule == "pr-loc-table":
+                            self.assertIn("one plain-English question on a single line first", result.stdout)
                     else:
                         self.assertNotIn('"permissionDecision": "deny"', result.stdout)
 

@@ -62,7 +62,7 @@
       elif $rule == "missing_table" then
         $pr_body.live_table != true and
         (($body | test("\\A[[:space:]]*(?:_under `[^`\\n]+`_[[:space:]]+)?\\|[ \\t]*Subsystem[ \\t]*\\|[^\\n]*\\n\\|(?:[ \\t]*:?-+:?[ \\t]*\\|)+[ \\t]*\\r?\\n\\|[^\\n|]+\\|")) or
-         ($body | test("\\A[ \\t]*(?:[^\\n?]*\\n){0,2}[^\\n?]*\\?(?:[ \\t]*\\*\\*)?[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*(?:_under `[^`\\n]+`_[[:space:]]+)?\\|[ \\t]*Subsystem[ \\t]*\\|[^\\n]*\\n\\|(?:[ \\t]*:?-+:?[ \\t]*\\|)+[ \\t]*\\r?\\n\\|[^\\n|]+\\|")) | not)
+         ($body | test("\\A[ \\t]*[^\\n?]*\\?(?:[ \\t]*\\*\\*)?[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*(?:_under `[^`\\n]+`_[[:space:]]+)?\\|[ \\t]*Subsystem[ \\t]*\\|[^\\n]*\\n\\|(?:[ \\t]*:?-+:?[ \\t]*\\|)+[ \\t]*\\r?\\n\\|[^\\n|]+\\|")) | not)
       else false end;
 
   def hit($r):

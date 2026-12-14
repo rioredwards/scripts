@@ -120,7 +120,7 @@
       },
       "unless": "(\\$\\(|`|[;&|(\\n]|^)[[:space:]]*pr-loc([[:space:]]|\\)|`|$)|\\| *Subsystem",
       "do": "deny",
-      "text": "BLOCKED: the PR body needs its generated lines-changed table. Follow writing:pr-description: put the plain-English ask first, then the current pr-loc output."
+      "text": "BLOCKED: follow writing:pr-description: put one plain-English question on a single line first, then the current pr-loc output."
     },
     {
       "id": "pr-attn-label",
