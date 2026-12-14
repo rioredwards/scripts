@@ -24,7 +24,7 @@ def check(name, condition, detail=""):
 FAKE = '''#!/usr/bin/env python3
 import json, os, sys
 name = os.path.basename(sys.argv[0])
-if os.environ.get("FAKE_BREAK") == name:
+if name in os.environ.get("FAKE_BREAK", "").split(","):
     print("fake: boom", file=sys.stderr); sys.exit(3)
 for key, value in json.loads(open(os.environ["FAKE_FINDINGS"]).read()).get(name, {}).items():
     print(json.dumps({"sensor": name, "key": key, "file": key, "value": value, "detail": f"{key} is {value}"}))
@@ -112,8 +112,20 @@ before = st("beta")
 out = run({"alpha": {"a": 9, "b": 3, "d": 7}}, FAKE_BREAK="beta")
 check("broken exit 1", out.returncode == 1, out.returncode)
 check("broken beta state untouched", st("beta") == before, st("beta"))
-check("broken inbox line", any("BROKE: beta" in l for l in inbox_lines()), inbox_lines())
-check("broken report", "**beta** BROKE" in (logs / "2026-01-01.md").read_text(), "")
+check("broken inbox line", any("BROKE: beta" in line and "0 still open from successful sensors" in line
+                               for line in inbox_lines()), inbox_lines())
+report = (logs / "2026-01-01.md").read_text()
+check("broken report", "**beta** BROKE" in report and "Scan incomplete (1/2 sensors succeeded)" in report
+      and "## Still open (0 from successful sensors)" in report, report)
+
+before = (st(), st("beta"))
+out = run({}, FAKE_BREAK="alpha,beta")
+check("total failure exit and state", out.returncode == 1 and (st(), st("beta")) == before, out.stdout)
+report = (logs / "2026-01-01.md").read_text()
+check("total failure report", "Scan incomplete (0/2 sensors succeeded)" in report
+      and "## Still open (unavailable)" in report and "## New tonight (unavailable)" in report, report)
+check("total failure inbox", any("BROKE: alpha, beta" in line and "findings unavailable" in line
+                                and "0 still open" not in line for line in inbox_lines()), inbox_lines())
 
 # 8. malformed output counts as broken
 (sensors / "gamma").write_text("#!/bin/sh\necho 'not json'\n")

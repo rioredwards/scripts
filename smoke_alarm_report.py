@@ -37,21 +37,26 @@ def report(date, repos, skipped, results, dry):
     if skipped:
         lines += ["Skipped extra clones: " + ", ".join(f"{tilde(c)} (same remote as {tilde(k)})" for c, k in skipped), ""]
     broken = [r for r in results if r["error"]]
+    successful = [r for r in results if not r["error"]]
     if broken:
         lines += ["## Broken sensors", ""]
         lines += [f"- **{r['name']}** BROKE: {cell(r['error'])}" for r in broken]
+        lines += ["", f"Scan incomplete ({len(successful)}/{len(results)} sensors succeeded). "
+                  "Failed sensors' saved findings are from earlier scans."]
         lines.append("")
     for title, part in (("New tonight", "new"), ("Still open", "open")):
         rows = []
-        for r in results:
-            if not r["error"] and r["summary"][part]:
+        for r in successful:
+            if r["summary"][part]:
                 rows += item_rows(r["name"], r["summary"][part], r["state"])
-        count = sum(len(r["summary"][part]) for r in results if not r["error"])
-        lines += [f"## {title} ({count})", ""]
+        count = sum(len(r["summary"][part]) for r in successful)
+        coverage = f"{count} from successful sensors" if broken else str(count)
+        lines += [f"## {title} ({coverage if successful else 'unavailable'})", ""]
         if rows:
             lines += ["| sensor | key | value | was | since | detail |", "| --- | --- | --- | --- | --- | --- |", *rows]
         else:
-            lines.append("None.")
+            lines.append("No sensors succeeded." if not successful else
+                         "None from successful sensors." if broken else "None.")
         lines.append("")
     lines += ["## Sensors", "", "| sensor | findings | baselined | new | open | fixed | baseline lowered | seconds |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]
@@ -72,10 +77,16 @@ def inbox_line(results, logfile):
     new = {r["name"]: len(r["summary"]["new"]) for r in results if not r["error"] and r["summary"]["new"]}
     if not broken and not new:
         return None
-    still = sum(len(r["state"]["open"]) for r in results if not r["error"])
+    successful = [r for r in results if not r["error"]]
+    still = sum(len(r["state"]["open"]) for r in successful)
     parts = []
     if broken:
-        parts.append("BROKE: " + ", ".join(broken))
+        parts.append(f"Scan incomplete ({len(successful)}/{len(results)} sensors succeeded). "
+                     "BROKE: " + ", ".join(broken))
     if new:
         parts.append(f"{sum(new.values())} new tonight (" + ", ".join(f"{k} {v}" for k, v in new.items()) + ")")
-    return f"Smoke alarm: {'; '.join(parts)}; {still} still open. Report: {tilde(logfile)}"
+    if successful:
+        parts.append(f"{still} still open" + (" from successful sensors" if broken else ""))
+    else:
+        parts.append("findings unavailable")
+    return f"Smoke alarm: {'; '.join(parts)}. Report: {tilde(logfile)}"
