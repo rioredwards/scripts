@@ -9,6 +9,14 @@
     elif type == "object" then (.command // .input // .patch // .cmd // "") | patchtext
     else "" end;
 
+  def absolute_from($cwd):
+    ($cwd + "/" + . | split("/"))
+    | reduce .[] as $part ([];
+        if $part == "" or $part == "." then .
+        elif $part == ".." then .[:-1]
+        else . + [$part] end)
+    | "/" + join("/");
+
 . as $payload
 | (if $test_mode then (.tool_name // "") else $tool_override end) as $tool
 | (if $kind != "tool" then "" elif $input_override != "" then $input_override else try ($payload.tool_input | if ($tool | test("(^|[._])apply_patch$")) then patchtext | patchstrip
@@ -23,7 +31,10 @@
        | capture("^\\*\\*\\* (?:Add File|Update File|Delete File|Move to): (?<p>.+?)\\s*$")? | .p)
     elif ($tool | test("^(Edit|Write|MultiEdit|NotebookEdit)$")) then
       ($payload.tool_input | objects | (.file_path // .notebook_path) | strings | select(. != ""))
-    else empty end ] catch [] end) as $paths
+    else empty end ] catch [] end) as $reported_paths
+| (if ($payload.cwd | type) == "string" and ($payload.cwd | startswith("/")) then
+    $reported_paths + [$reported_paths[] | select(startswith("/") | not) | absolute_from($payload.cwd)]
+  else $reported_paths end) as $paths
 | (if $test_mode then ($payload.last_assistant_message // "" | if type == "string" then . else tostring end | sub("\n+$"; "")) else $response_text end) as $text
 | (if $test_mode then $payload._rules_test_env else env end) as $effective_env
 | (  def m($re; $subject):

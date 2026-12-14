@@ -16,7 +16,7 @@ Every field. There is nothing else.
 | `on` | `tool` \| `response` | When it is checked. |
 | `match.tool` | regex | `on: tool` only. Matches the tool name (`Bash`, `Edit`, …). |
 | `match.input` | regex | `on: tool` only. Matches `tool_input.command`, else the whole input as JSON. |
-| `match.path` | regex | `on: tool` only. Matches each file path a write touches (Edit/Write/MultiEdit/NotebookEdit `file_path`/`notebook_path`; apply_patch `*** Add/Update/Delete File:` and `*** Move to:` headers). Reads and shell commands have no path, so the rule stays quiet. Replaces a per-rule tool regex for file rules. |
+| `match.path` | regex | `on: tool` only. Matches each file path a write touches (Edit/Write/MultiEdit/NotebookEdit `file_path`/`notebook_path`; apply_patch `*** Add/Update/Delete File:` and `*** Move to:` headers). For a relative path with an absolute payload `cwd`, also matches its absolute spelling, resolved without consulting the filesystem. Reads and shell commands have no path. |
 | `match.content` | regex | Tool only. Whole input, excluding Edit/MultiEdit old_string and patch removal/context lines. |
 | `match.text` | regex | `on: response` only. Matches the final reply. |
 | `pr_body` | `over_cap`, `unreadable`, `missing_table` | Tool only. Checks the inspected body when available. Uses the rule's regex match if the command cannot be projected. |

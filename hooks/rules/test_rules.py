@@ -1485,6 +1485,23 @@ class RulesTests(unittest.TestCase):
             for name, data in misses:
                 with self.subTest(agent=agent, miss=data):
                     self.assertNotIn("Global rules file", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
+
+    def test_global_rules_placement_resolves_relative_paths_from_cwd(self):
+        home = self.HOME_X
+        for cwd, path, global_file in (
+            (home + "/.dotfiles", "./.agents/AGENTS.md", True),
+            (home, ".claude/CLAUDE.md", True),
+            (home + "/dev/app", "../../.codex/AGENTS.md", True),
+            (home + "/dev/app", ".claude/CLAUDE.md", False),
+            (home + "/dev/app", "AGENTS.md", False),
+            (None, ".agents/AGENTS.md", False),
+        ):
+            for agent, tool in (("claude", "Edit"), ("codex", "apply_patch")):
+                for name, data in self.shapes(tool, path):
+                    with self.subTest(agent=agent, cwd=cwd, path=path, shape=data):
+                        out = self.run_hook("tool", {"cwd": cwd, "tool_name": name, "tool_input": data}, agent).stdout
+                        self.assertEqual("global-rules-placement" in out, global_file)
+
     # --- once per context, match.path, instruction files (hook engine tracer) ---
 
     HOME_X = "/Users/x"

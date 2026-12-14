@@ -179,7 +179,7 @@
         "path": "^/(Users|home)/[^/[:space:]]+/(\\.dotfiles/)?\\.(agents/AGENTS|claude/CLAUDE|codex/AGENTS)\\.md$"
       },
       "do": "remind",
-      "text": "Global rules file: last resort, most rules belong elsewhere. Pick the layer first (utils:grumbo ref/implementation-routes.md): pattern trigger -> hook; one workflow -> that skill; one repo -> its AGENTS.md; unperceivable or late in long work -> hook-injected. Only judgment every task needs goes here, merged into an existing line (1,600-word cap)."
+      "text": "Global rules file: read utils:grumbo's placement guide at ~/dev/agent-skills/plugins/utils/skills/grumbo/ref/implementation-routes.md before putting a rule here."
     },
     {
       "id": "trial-needs-review-date",
