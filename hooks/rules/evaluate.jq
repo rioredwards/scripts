@@ -37,11 +37,25 @@
     elif $r.match.path != null then ($paths | join("\n"))
     else $input end;
 
-  def hit($r):
+  def regex_hit($r):
     (if $kind == "tool"
      then m($r.match.tool; $tool) and mp($r.match.path) and m($r.match.input; $input) and m($r.match.content; $content)
      else m($r.match.text; $text) end)
     and (($r.unless // "") == "" or (subject($r) | test($r.unless) | not));
+
+  def pr_body_hit($rule):
+    ($pr_body.body // "") as $body
+    | if $rule == "unreadable" then $pr_body.file_missing == true and $pr_body.long_ok != true
+      elif $rule == "over_cap" then
+        $pr_body.long_ok != true and ([$body | scan("\\S+")] | length) > 200
+      elif $rule == "missing_table" then
+        $pr_body.live_table != true and ($body | test("\\A[[:space:]]*(?:_under `[^`\\n]+`_[[:space:]]+)?\\|[ \\t]*Subsystem[ \\t]*\\|[^\\n]*\\n\\|(?:[ \\t]*:?-+:?[ \\t]*\\|)+[ \\t]*\\r?\\n\\|[^\\n|]+\\|") | not)
+      else false end;
+
+  def hit($r):
+    if $kind == "tool" and $r.pr_body != null and $pr_body != null
+    then ($pr_body | length) > 0 and pr_body_hit($r.pr_body)
+    else regex_hit($r) end;
 
   # a knob value as hooks see it: this session, else machine, else its default
   def knob($n): first($knobs[] | select(.name == $n)) as $k

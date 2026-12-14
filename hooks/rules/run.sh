@@ -32,7 +32,7 @@ command -v jq >/dev/null 2>&1 || exit 0
 PAYLOAD="$(cat)"
 [ -n "$PAYLOAD" ] || exit 0
 
-TOOL=""; TEXT=""; LIMITED=false; INPUT_OVERRIDE=""
+TOOL=""; TEXT=""; LIMITED=false; INPUT_OVERRIDE=""; PR_BODY=null
 if [ "$KIND" = "tool" ]; then
   TOOL="$(printf '%s' "$PAYLOAD" | jq -r '.tool_name // empty' 2>/dev/null)"
   [ -n "$TOOL" ] || exit 0
@@ -40,6 +40,13 @@ if [ "$KIND" = "tool" ]; then
   INPUT_OVERRIDE="$(printf '%s' "$PAYLOAD" | jq -r --arg tool "$TOOL" '
     .tool_input | if (($tool | test("(^|[._])apply_patch$")) | not) and type == "object" and ((.command // .cmd) | type | . == "object" or . == "array")
       then (.command // .cmd) else empty end' 2>/dev/null)"
+  case "$TOOL" in
+    Bash|exec_command|shell) case "$PAYLOAD" in
+      *gh*pr*|*gh*api*pulls*) PR_BODY="$(printf '%s' "$PAYLOAD" | python3 "$(dirname "$0")/pr-body.py" 2>/dev/null)" || PR_BODY=null ;;
+    esac ;;
+    *pull_request_create|*create_pull_request|*pull_request_update|*pull_request_edit|*update_pull_request|*edit_pull_request)
+      PR_BODY="$(printf '%s' "$PAYLOAD" | python3 "$(dirname "$0")/pr-body.py" 2>/dev/null)" || PR_BODY=null ;;
+  esac
 else
   [ "$(printf '%s' "$PAYLOAD" | jq -r '.stop_hook_active // false' 2>/dev/null)" = "true" ] && LIMITED=true
   . "$HOME/scripts/hooks/lib/delegate.sh"
@@ -74,6 +81,7 @@ KNOB_LIST="$(jq -cs '.[0].knobs | arrays' "$KNOBS" 2>/dev/null)"
 VERDICT="$(
   printf '%s' "$PAYLOAD" | jq -r \
     --slurpfile cfg "$RULES" --argjson knobs "$KNOB_LIST" \
+    --argjson pr_body "$PR_BODY" \
     --arg input_override "$INPUT_OVERRIDE" --arg tool_override "$TOOL" --arg response_text "$TEXT" --argjson test_mode false --argjson limited "$LIMITED" --arg kind "$KIND" --arg seen "$SEEN" \
     -f "$(dirname "$0")/evaluate.jq" 2>/dev/null
 )" || exit 0

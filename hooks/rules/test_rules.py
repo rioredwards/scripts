@@ -65,6 +65,8 @@ class RulesTests(unittest.TestCase):
             "test_compaction_clears_the_markers_in_both_harnesses", "test_compaction_clears_markers_for_delegates_too",
             "test_marker_problems_fire_anyway", "test_instruction_file_reminder_probes_fire_once_then_stay_quiet",
             "test_registered_commands", "test_broken_knob_registry_keeps_ungated_rules", "test_shell_projection_errors_do_not_hide_path_denies",
+            "test_pr_summaries_keep_the_length_cap_and_override", "test_pr_bodies_require_the_loc_table",
+            "test_prepared_pr_body_files", "test_structured_pr_bodies", "test_pr_api_bodies",
         }
         batch_response = self._testMethodName in ("test_asks_must_name_step_5", "test_away_bounces_every_question", "test_pr_issue_titles")
         if not delegate and not extra_env and ((kind == "tool" and self._testMethodName not in shell_checks) or batch_response):
@@ -85,6 +87,7 @@ class RulesTests(unittest.TestCase):
             process = subprocess.Popen(
                 ["jq", "--unbuffered", "-c", "--slurpfile", "cfg", str(ROOT / "rules.json"),
                  "--argjson", "knobs", json.dumps(knobs), "--argjson", "test_mode", "true",
+                 "--argjson", "pr_body", "null",
                  "--argjson", "limited", "false", "--arg", "kind", kind, "--arg", "seen", "", "--arg", "input_override", "", "--arg", "tool_override", "", "--arg", "response_text", "",
                  "-f", str(ROOT / "evaluate.jq")],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -286,8 +289,8 @@ class RulesTests(unittest.TestCase):
     def test_pr_summaries_keep_the_length_cap_and_override(self):
         body = "summary detail " * 120
         commands = [
-            f"gh pr create --body '$(pr-loc) {body}'",
-            f"gh pr edit 1 --body '$(pr-loc) {body}'",
+            f'gh pr create --body "$(pr-loc) {body}"',
+            f'gh pr edit 1 --body "$(pr-loc) {body}"',
             f"gh api repos/owner/repo/pulls -f body='{body}'",
             f"gh api --method PATCH repos/owner/repo/pulls/1 -f body='{body}'",
             f"gh api 'repos/owner/repo/pulls/1' -X PATCH -f body='{body}'",
@@ -304,8 +307,13 @@ class RulesTests(unittest.TestCase):
                     self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
                     self.assertIn("pr-body", result.stdout)
                     payload["tool_input"][key] = "RIO_LONG_OK=1 " + command
-                    self.assertNotIn('"permissionDecision": "deny"', self.run_hook("tool", payload, agent).stdout)
-            result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: "gh pr edit 1 --body '$(pr-loc) Fix the import. Local checks pass.'"}}, agent)
+                    result = self.run_hook("tool", payload, agent)
+                    self.assertNotIn("pr-body", result.stdout)
+                    if "gh api" in command:
+                        self.assertIn("pr-loc-table", result.stdout)
+                    else:
+                        self.assertNotIn('"permissionDecision": "deny"', result.stdout)
+            result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: 'gh pr edit 1 --body "$(pr-loc) Fix the import. Local checks pass."'}}, agent)
             self.assertNotIn('"permissionDecision": "deny"', result.stdout)
 
     def test_pr_bodies_require_the_loc_table(self):
@@ -321,12 +329,16 @@ class RulesTests(unittest.TestCase):
             "RIO_LONG_OK=1 gh pr edit 1 -F /tmp/summary.md",
             "RIO_LONG_OK=1 gh pr create --title t --body-file /tmp/summary.md",
             "echo pr-loc; gh pr create --title t --body 'mentions pr-loc only'",
+            "gh pr create --body '$(pr-loc) is only quoted text.'",
+            "gh pr create --title '| Subsystem |' --body 'Fix the import.'",
+            "gh pr create --body 'Fix the import.\n| Subsystem |' ",
         ]
         allowed = [
             "gh pr create --title t --body \"$(pr-loc)\n\nFix the import.\"",
             "gh pr edit 1 --body '| Subsystem | Lines |\n|---|---|\n| app | 3 |'",
             "gh pr edit 1 --add-label attn:glance",
             "gh pr edit 1 --title 'New title'",
+            "gh pr edit 1 --title 'Mention --body in the title'",
             "RIO_LONG_OK=1 cd /tmp && pr-loc > /tmp/summary.md && gh pr create --title t --body-file /tmp/summary.md",
             "gh pr view 1 --json body",
             "git commit -m 'pr create notes'",
@@ -343,6 +355,89 @@ class RulesTests(unittest.TestCase):
                 with self.subTest(agent=agent, allowed=command):
                     result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: command}}, agent)
                     self.assertNotIn("pr-loc-table", result.stdout)
+
+    def test_prepared_pr_body_files(self):
+        directory = Path(self.state)
+        name = "PR body.md"
+        table = "_under `app/`_\n\n| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"
+        (directory / name).write_text(table + "\nFix the import.")
+        (directory / "long.md").write_text(table + "word " * 201)
+        (directory / "missing-table.md").write_text("Fix the import.")
+        (directory / "limit.md").write_text(table + "word " * (200 - len(table.split())))
+        for tool, key in (("Bash", "command"), ("exec_command", "cmd"), ("shell", "command")):
+            cases = [
+                (f"gh pr create --body-file {json.dumps(name)}", None),
+                (f"gh pr edit 17 --body-file={json.dumps(name)}", None),
+                (f"gh pr edit 17 -F {json.dumps(str(directory / name))}", None),
+                (f"cd {json.dumps(str(directory))} && gh pr create -F {json.dumps(name)}", None),
+                ("gh pr edit 17 -Flimit.md", None),
+                ("gh pr create --body-file long.md", "pr-body-cap"),
+                ("RIO_LONG_OK=1 gh pr create --body-file long.md", None),
+                ("gh pr create --body-file missing-table.md", "pr-loc-table"),
+                ("RIO_LONG_OK=1 gh pr create --body-file missing-table.md", "pr-loc-table"),
+                ("gh pr create --body-file absent.md", "pr-body-file-cap"),
+                ("gh pr create --body-file -", "pr-body-file-cap"),
+            ]
+            for command, rule in cases:
+                with self.subTest(tool=tool, command=command):
+                    result = self.run_hook("tool", {
+                        "tool_name": tool, "cwd": "/",
+                        "tool_input": {key: command, "workdir": str(directory)},
+                    })
+                    if rule:
+                        self.assertIn(f"[rule: {rule}]", result.stdout)
+                    else:
+                        self.assertNotIn('"permissionDecision": "deny"', result.stdout)
+
+    def test_structured_pr_bodies(self):
+        table = "| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"
+        for create, edit in (
+            ("pull_request_create", "pull_request_update"),
+            ("mcp__t3_code__pull_request_create", "mcp__t3_code__pull_request_edit"),
+            ("mcp__codex_apps__github_create_pull_request", "mcp__codex_apps__github_update_pull_request"),
+            ("mcp__github__create_pull_request", "mcp__github__update_pull_request"),
+        ):
+            for tool, args, rule in (
+                (create, {}, "pr-loc-table"),
+                (create, {"title": "| Subsystem |", "body": "Fix."}, "pr-loc-table"),
+                (create, {"body": table + "Fix."}, None),
+                (edit, {"title": "New title"}, None),
+                (edit, {"body": ""}, "pr-loc-table"),
+                (edit, {"body": table + "RIO_LONG_OK=1 word " * 201}, "pr-body-cap"),
+                (edit, {"body": table + "Fix."}, None),
+            ):
+                with self.subTest(tool=tool, args=args):
+                    result = self.run_hook("tool", {"tool_name": tool, "tool_input": args}, "codex")
+                    if rule:
+                        self.assertIn(f"[rule: {rule}]", result.stdout)
+                    else:
+                        self.assertNotIn('"permissionDecision": "deny"', result.stdout)
+
+    def test_pr_api_bodies(self):
+        directory = Path(self.state)
+        table = "| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"
+        (directory / "pr.json").write_text(json.dumps({"body": table + "Fix."}))
+        (directory / "bad.json").write_text(json.dumps({"body": "Fix."}))
+        (directory / "body.md").write_text(table + "Fix.")
+        endpoint = "repos/owner/repo/pulls"
+        for command, rule in (
+            (f"gh api {endpoint}/1", None),
+            (f"gh api {endpoint}/1 -X PATCH -f title=Renamed", None),
+            (f"gh api {endpoint}/1 -X PATCH -f body=Fix", "pr-loc-table"),
+            (f"gh api {endpoint} --input pr.json", None),
+            (f"gh api {endpoint} --input bad.json", "pr-loc-table"),
+            (f"gh api {endpoint}/1 -X PATCH --input absent.json", "pr-body-file-cap"),
+            (f"gh api {endpoint}/1 -X PATCH -F body=@body.md", None),
+            (f"gh api {endpoint}/1/comments -f body=Comment", None),
+        ):
+            with self.subTest(command=command):
+                result = self.run_hook("tool", {
+                    "tool_name": "Bash", "cwd": str(directory), "tool_input": {"command": command},
+                })
+                if rule:
+                    self.assertIn(f"[rule: {rule}]", result.stdout)
+                else:
+                    self.assertNotIn('"permissionDecision": "deny"', result.stdout)
 
     def test_ui_launches_require_verified_safety(self):
         # Only submit hook payloads. These commands are never executed.

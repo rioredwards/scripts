@@ -19,6 +19,7 @@ Every field. There is nothing else.
 | `match.path` | regex | `on: tool` only. Matches each file path a write touches (Edit/Write/MultiEdit/NotebookEdit `file_path`/`notebook_path`; apply_patch `*** Add/Update/Delete File:` and `*** Move to:` headers). Reads and shell commands have no path, so the rule stays quiet. Replaces a per-rule tool regex for file rules. |
 | `match.content` | regex | Tool only. Whole input, excluding Edit/MultiEdit old_string and patch removal/context lines. |
 | `match.text` | regex | `on: response` only. Matches the final reply. |
+| `pr_body` | `over_cap`, `unreadable`, `missing_table` | Tool only. Checks the inspected body when available. Uses the rule's regex match if the command cannot be projected. |
 | `scope` | `all` | Optional, response-only. Also enforce on retries and delegates. |
 | `unless` | regex | Optional escape hatch. Matches the same subject → rule skipped. |
 | `when` | `{knob, in}` | Optional. Rule applies only while session knob `knob` (`agent-knobs.json`) is one of `in`. |
@@ -33,6 +34,17 @@ Omitted `match` keys match anything; all present keys must match (AND).
 - **`remind`** on a response → the reply is bounced and rewritten. One retry only, unless `scope: all`.
 
 Regexes are Oniguruma (jq): `(?i)` for case-insensitive, `[[:space:]]` classes work.
+
+## Pull request bodies
+
+Use `writing:pr-description` for the writing rules. The interpreter in
+`pr-body.py` reads literal shell arguments and existing `--body-file` paths on
+standalone `gh pr create/edit` calls. Structured GitHub and T3 create/update
+tool events use `tool_input.body` when the harness emits them. Title-only edits
+pass through. Standalone `gh api` writes to the pulls endpoint also inspect
+literal body fields and existing JSON input files. Compound and otherwise
+unrecognized shell calls retain the existing regex checks.
+The hook never runs the submitted command or reads stdin as PR body text.
 
 ## Wiring
 

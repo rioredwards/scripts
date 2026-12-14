@@ -41,6 +41,8 @@ errs="$(jq -r --slurpfile knobs "$KNOBS" '
                then err($id; "cannot deny a reply that already happened; use `remind`") else empty end),
             (if (.text // "") == "" then err($id; "missing text, the agent needs to be told what to do") else empty end),
             (if (.match | type) != "object" then err($id; "missing `match` object") else empty end),
+            (if .pr_body != null and (.on != "tool" or (.pr_body | IN("over_cap", "unreadable", "missing_table") | not))
+               then err($id; "invalid PR body check") else empty end),
             (if .on == "tool" and ((.match.tool // "") == "") and ((.match.input // "") == "") and ((.match.content // "") == "") and ((.match.path // "") == "")
                then err($id; "on=tool needs match.tool, match.input, match.content, or match.path") else empty end),
             (if has("when") then

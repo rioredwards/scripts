@@ -89,35 +89,38 @@
     {
       "id": "pr-body-cap",
       "on": "tool",
+      "pr_body": "over_cap",
       "match": {
         "tool": "^(Bash|exec_command|shell)$",
         "input": "(?s)gh[[:space:]]+(pr[[:space:]]+(create|edit)[[:space:]]|api[[:space:]]+(?=[^\\n]*repos/[^/[:space:]\"']+/[^/[:space:]\"']+/pulls(/[0-9]+)?([[:space:]\"']|$))).*(--body|body=)[=[:space:]\"']*(\\S+[[:space:]]+){200,}"
       },
       "unless": "RIO_LONG_OK=1",
       "do": "deny",
-      "text": "BLOCKED: this PR summary exceeds 200 words. Keep what changed, why, and any decision in plain English; put execution detail in the issue. Cut repetition instead of compressing sentences into jargon. Issue plans and agent work comments have no fixed word cap. If a longer PR summary is justified, re-run prefixed with `RIO_LONG_OK=1 ` and explain why in your reply."
+      "text": "BLOCKED: this PR body exceeds the word cap. Follow writing:pr-description. For a justified exception, use the CLI with the override described there."
     },
     {
       "id": "pr-body-file-cap",
       "on": "tool",
+      "pr_body": "unreadable",
       "match": {
         "tool": "^(Bash|exec_command|shell)$",
         "input": "gh[[:space:]]+pr[[:space:]]+(create|edit)[[:space:]].*(--body-file|[[:space:]]-F[[:space:]])"
       },
       "unless": "RIO_LONG_OK=1",
       "do": "deny",
-      "text": "BLOCKED: the PR summary file cannot be counted by the 200-word PR cap. Inspect its length, then re-run prefixed with `RIO_LONG_OK=1 `; explain any justified excess in your reply. Issue bodies and agent work comments may use --body-file without this override."
+      "text": "BLOCKED: the hook could not read the PR body file. Follow writing:pr-description. Prepare the file first, then pass its path in a standalone PR command."
     },
     {
       "id": "pr-loc-table",
       "on": "tool",
+      "pr_body": "missing_table",
       "match": {
         "tool": "^(Bash|exec_command|shell)$",
         "input": "(?s)gh[[:space:]]+pr[[:space:]]+(create|edit[[:space:]]+(.*[[:space:]])?(--body|--body-file|-b|-F)[=[:space:]])"
       },
       "unless": "(\\$\\(|`|[;&|(\\n]|^)[[:space:]]*pr-loc([[:space:]]|\\)|`|$)|\\| *Subsystem",
       "do": "deny",
-      "text": "BLOCKED: PR bodies open with the lines-changed table. Put $(pr-loc) at the top of the inline --body (or run `pr-loc > file` in the same command before --body-file, or paste the `| Subsystem` table), then a short plain-English paragraph, and re-run. A `gh pr edit` that changes no body (labels, title) is unaffected."
+      "text": "BLOCKED: the PR body needs its generated lines-changed table at the top. Follow writing:pr-description and include the current pr-loc output in the body."
     },
     {
       "id": "pr-attn-label",
@@ -128,7 +131,7 @@
       },
       "unless": "attn:(glance|hour|day)",
       "do": "remind",
-      "text": "Every PR gets --label attn:glance|hour|day (how much review it needs) and its body names each step 3-4 call. Missed it? `gh pr edit --add-label attn:...` now."
+      "text": "Add the PR review-burden label and describe any review decisions using writing:pr-description."
     },
     {
       "id": "system-changes-via-skill",
