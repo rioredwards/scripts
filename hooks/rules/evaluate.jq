@@ -60,7 +60,9 @@
       elif $rule == "over_cap" then
         $pr_body.long_ok != true and ([$body | scan("\\S+")] | length) > 200
       elif $rule == "missing_table" then
-        $pr_body.live_table != true and ($body | test("\\A[[:space:]]*(?:_under `[^`\\n]+`_[[:space:]]+)?\\|[ \\t]*Subsystem[ \\t]*\\|[^\\n]*\\n\\|(?:[ \\t]*:?-+:?[ \\t]*\\|)+[ \\t]*\\r?\\n\\|[^\\n|]+\\|") | not)
+        $pr_body.live_table != true and
+        (($body | test("\\A[[:space:]]*(?:_under `[^`\\n]+`_[[:space:]]+)?\\|[ \\t]*Subsystem[ \\t]*\\|[^\\n]*\\n\\|(?:[ \\t]*:?-+:?[ \\t]*\\|)+[ \\t]*\\r?\\n\\|[^\\n|]+\\|")) or
+         ($body | test("\\A[ \\t]*(?:[^\\n?]*\\n){0,2}[^\\n?]*\\?(?:[ \\t]*\\*\\*)?[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*(?:_under `[^`\\n]+`_[[:space:]]+)?\\|[ \\t]*Subsystem[ \\t]*\\|[^\\n]*\\n\\|(?:[ \\t]*:?-+:?[ \\t]*\\|)+[ \\t]*\\r?\\n\\|[^\\n|]+\\|")) | not)
       else false end;
 
   def hit($r):

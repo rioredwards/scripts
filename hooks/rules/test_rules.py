@@ -360,9 +360,10 @@ class RulesTests(unittest.TestCase):
         directory = Path(self.state)
         name = "PR body.md"
         table = "_under `app/`_\n\n| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"
-        (directory / name).write_text(table + "\nFix the import.")
+        (directory / name).write_text("Can you review this change?\n\n" + table + "Fix the import.")
         (directory / "long.md").write_text(table + "word " * 201)
         (directory / "missing-table.md").write_text("Fix the import.")
+        (directory / "late-table.md").write_text("Can you review this change?\n\nFix the import.\n\n" + table)
         (directory / "limit.md").write_text(table + "word " * (200 - len(table.split())))
         for tool, key in (("Bash", "command"), ("exec_command", "cmd"), ("shell", "command")):
             cases = [
@@ -375,6 +376,7 @@ class RulesTests(unittest.TestCase):
                 ("RIO_LONG_OK=1 gh pr create --body-file long.md", None),
                 ("gh pr create --body-file missing-table.md", "pr-loc-table"),
                 ("RIO_LONG_OK=1 gh pr create --body-file missing-table.md", "pr-loc-table"),
+                ("gh pr create --body-file late-table.md", "pr-loc-table"),
                 ("gh pr create --body-file absent.md", "pr-body-file-cap"),
                 ("gh pr create --body-file -", "pr-body-file-cap"),
             ]
@@ -391,6 +393,8 @@ class RulesTests(unittest.TestCase):
 
     def test_structured_pr_bodies(self):
         table = "| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"
+        ask_then_table = "Can you review this change?\n\n" + table + "Fix."
+        wrapped_ask_then_table = "Can you review this change before\nwe merge it?\n\n" + table + "Fix."
         for create, edit in (
             ("pull_request_create", "pull_request_update"),
             ("mcp__t3_code__pull_request_create", "mcp__t3_code__pull_request_edit"),
@@ -401,6 +405,8 @@ class RulesTests(unittest.TestCase):
                 (create, {}, "pr-loc-table"),
                 (create, {"title": "| Subsystem |", "body": "Fix."}, "pr-loc-table"),
                 (create, {"body": table + "Fix."}, None),
+                (create, {"body": ask_then_table}, None),
+                (create, {"body": wrapped_ask_then_table}, None),
                 (edit, {"title": "New title"}, None),
                 (edit, {"body": ""}, "pr-loc-table"),
                 (edit, {"body": table + "RIO_LONG_OK=1 word " * 201}, "pr-body-cap"),
