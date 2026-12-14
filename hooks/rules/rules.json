@@ -120,18 +120,27 @@
       },
       "unless": "(\\$\\(|`|[;&|(\\n]|^)[[:space:]]*pr-loc([[:space:]]|\\)|`|$)|\\| *Subsystem",
       "do": "deny",
-      "text": "BLOCKED: the PR body needs its generated lines-changed table at the top. Follow writing:pr-description and include the current pr-loc output in the body."
+      "text": "BLOCKED: the PR body needs its generated lines-changed table. Follow writing:pr-description: put the plain-English ask first, then the current pr-loc output."
     },
     {
       "id": "pr-attn-label",
       "on": "tool",
       "match": {
-        "tool": "^Bash$",
+        "tool": "^(Bash|exec_command|shell)$",
         "input": "gh[[:space:]]+pr[[:space:]]+create"
       },
       "unless": "attn:(glance|hour|day)",
       "do": "remind",
-      "text": "Add the PR review-burden label and describe any review decisions using writing:pr-description."
+      "text": "Apply exactly one attention label sized by core:issue and open the body with Rio's one-line ask; follow writing:pr-description. Verify the saved PR."
+    },
+    {
+      "id": "pr-attn-label-structured",
+      "on": "tool",
+      "match": {
+        "tool": "(^|__)(pull_request_create|create_pull_request)$"
+      },
+      "do": "remind",
+      "text": "Apply exactly one attention label sized by core:issue and open the body with Rio's one-line ask; follow writing:pr-description. Verify the saved PR."
     },
     {
       "id": "system-changes-via-skill",

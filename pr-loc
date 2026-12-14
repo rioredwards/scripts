@@ -3,21 +3,32 @@
 # subsystem, with the dominant kind (🧠 logic · 🧪 tests · 📝 docs · ⚙️ config ·
 # 📦 generated · 🖼️ assets) and a total row. Markdown out, paste at the top of the PR body.
 #
-#   pr-loc            # diff vs merge-base with the PR base (gh) or origin/<default>
+#   pr-loc            # diff vs declared stack parent, otherwise PR base or default
 #   pr-loc <base>     # explicit base ref, e.g. pr-loc HEAD~5 / pr-loc origin/main
 set -u
 case "${1:-}" in -h|--help) sed -n '2,7p' "$0" | cut -c3-; exit 0 ;; esac
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "pr-loc: not a git repo" >&2; exit 2; }
 
 base="${1:-}"
+parent=""
 if [ -z "$base" ]; then
-  base=$(gh pr view --json baseRefName -q '.baseRefName' 2>/dev/null || true)
+  pr=$(gh pr view --json baseRefName,body 2>/dev/null || true)
+  base=$(printf '%s' "$pr" | jq -r '.baseRefName // empty' 2>/dev/null)
+  parent=$(printf '%s' "$pr" | jq -r '.body // empty' 2>/dev/null | sed -nE '/^[Ss]tacks? (after|on) |^[Ss]tacked (after|on) /{s@.*(https://github.com/[^/]+/[^/]+/pull/[0-9]+).*@\1@p;}' | head -1)
   [ -n "$base" ] && base="origin/$base"
 fi
 [ -n "$base" ] || base=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)
 [ -n "$base" ] || { echo "pr-loc: no base found, pass one: pr-loc origin/main" >&2; exit 2; }
 git rev-parse -q --verify "$base^{commit}" >/dev/null || { echo "pr-loc: unknown ref: $base" >&2; exit 2; }
-mb=$(git merge-base "$base" HEAD 2>/dev/null) || { echo "pr-loc: no merge-base with $base" >&2; exit 2; }
+if [ -n "$parent" ]; then
+  repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) || exit 2
+  case "$parent" in "https://github.com/$repo/pull/"*) ;; *) echo "pr-loc: stack parent is outside $repo: $parent" >&2; exit 2 ;; esac
+  mb=$(gh pr view "$parent" --json headRefOid -q .headRefOid) || { echo "pr-loc: cannot resolve stack parent: $parent" >&2; exit 2; }
+  git cat-file -e "$mb^{commit}" 2>/dev/null || { echo "pr-loc: fetch stack parent $parent first" >&2; exit 2; }
+  git merge-base --is-ancestor "$mb" HEAD || { echo "pr-loc: stack parent is not an ancestor of HEAD: $parent" >&2; exit 2; }
+else
+  mb=$(git merge-base "$base" HEAD 2>/dev/null) || { echo "pr-loc: no merge-base with $base" >&2; exit 2; }
+fi
 
 git -c core.quotePath=false diff -M30% --numstat "$mb" HEAD | awk -F'\t' '
 function kind(p,  f) {
