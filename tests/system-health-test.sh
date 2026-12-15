@@ -15,6 +15,7 @@ fail() { echo "FAIL $*" >&2; exit 1; }
 fake 'echo "overdue-review: 0 overdue"'
 "$root/system-health" >/dev/null || fail "zero run exits 0"
 [ ! -e "$tmp/inbox.out" ] || fail "zero must be silent"
+grep -Eq 'disk-space: Data volume has [0-9]+\.[0-9] GiB free$' "$SYSTEM_HEALTH_LOG" || fail "disk space not recorded"
 
 fake 'printf "%s\n" "~/a.md:3: 2026-12-01 | x" "~/b/c.md:10: 2026-12-02 | y" "~/d:7: 2026-12-03 | z" "~/e:1: 2026-12-04 | w" "overdue-review: 4 overdue"'
 rm -f "$SYSTEM_HEALTH_LOG"
