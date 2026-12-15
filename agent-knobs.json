@@ -19,6 +19,7 @@
     { "name": "webview-host", "key": "AGENT_WEBVIEW_HOST", "kind": "value", "doc": "ssh alias to display on (empty = here)" },
     { "name": "cue-stale", "key": "AGENT_AUTOMATION_CUE_STALE", "kind": "value", "doc": "minutes before a stranded cue clears" },
     { "name": "attention-judge", "aliases": ["judge"], "key": "AGENT_ATTENTION_JUDGE", "kind": "value", "doc": "outside model rates each reply: watch | bounce | off" },
+    { "name": "codex-only-until", "key": "AGENT_CODEX_ONLY_UNTIL", "kind": "value", "doc": "use Codex for new agent work until this Unix timestamp" },
 
     { "name": "night", "key": "AGENT_NIGHT", "kind": "value", "default": "normal", "label": "🌙 night",
       "doc": "master dial for the nightly Codex jobs on the Mini (score, triage, implement, janitor, fresh eyes)",

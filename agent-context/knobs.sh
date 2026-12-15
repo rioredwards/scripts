@@ -59,6 +59,13 @@ out="$echo_cap
 Session knobs (Rio's picks for this session; any value but auto settles that choice, never re-ask):
 $knobs"
 
+if [[ "${AGENT_CODEX_ONLY_UNTIL:-}" =~ ^[1-9][0-9]{0,9}$ ]] &&
+  [ "$(date +%s)" -lt "$AGENT_CODEX_ONLY_UNTIL" ]; then
+  cutoff="$(TZ=America/Los_Angeles date -r "$AGENT_CODEX_ONLY_UNTIL" '+%Y-%m-%d %H:%M %Z')"
+  out="$out
+Provider routing: Use Codex for all new agent work, including independent reviews, before $cutoff because Claude reached its usage limit. Resume normal routing at that time."
+fi
+
 # Remember what this session was last told, minus the pace numbers: a new
 # level re-injects, a usage percent ticking up does not. No session id (a
 # manual run) means nothing to remember.
@@ -74,7 +81,7 @@ if [ "$mode" = --hook ]; then
   [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$key" ] && exit 0
   mkdir -p "$stamps" && printf '%s' "$key" > "$stamp"
   find "$stamps" -type f -mtime +30 -delete 2>/dev/null || true
-  jq -nc --arg c "Knobs changed (these replace earlier knob lines):
+  jq -nc --arg c "Session settings changed (replaces earlier knobs and provider routing):
 $out" '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$c}}'
 else
   [ -z "$stamp" ] || { mkdir -p "$stamps" && printf '%s' "$key" > "$stamp"; }
