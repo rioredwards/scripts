@@ -61,7 +61,7 @@ mkdir -p "$(dirname "$LOG")" 2>/dev/null || log_and_exit
 
 # Name the hook by its script, so the log reads like the hooks dir looks.
 NAME="$(printf '%s' "$CMD" | grep -oE 'rules/run\.sh|turn-end/[a-z-]+|agent-context/[a-z]+\.sh|[A-Za-z0-9_.-]+\.(sh|js)' | head -1)"
-NAME="${NAME:-$(printf '%s' "$CMD" | awk '{print $1}' | sed 's#.*/##')}"
+NAME="${NAME:-$(printf '%s' "$CMD" | awk '{print $1}' | tr -d "\"'" | sed 's#.*/##')}"
 
 MS=0
 if [ "$start" != "0" ]; then
@@ -83,38 +83,49 @@ LINE="$(jq -nr \
   --arg payload "$PAYLOAD" '
   ($payload | try fromjson catch {}) as $p
   | ($out | try fromjson catch null) as $o
+  | ($o.injectSteps | if type == "array" then
+      map(.systemMessage.systemMessage // .userMessage // .errorMessage.userMessage // .ephemeralMessage // empty)
+      | join("\n") | if . == "" then null else . end
+    else null end) as $injected
   | {
       ts:      (now | todate),
       event:   $event,
       hook:    $hook,
       exit:    $code,
       ms:      $ms,
-      session: ($p.session_id // null),
+      session: ($p.session_id // $p.conversationId // null),
       # Set inside a subagent, null for the main agent. Rows without this key predate it.
       agent:   ($p.agent_id // null),
       cwd:     ($p.cwd // null),
-      tool:    ($p.tool_name // null),
+      tool:    ($p.tool_name // $p.toolCall.name // null),
       # What the agent tried: the command, file edit, or reply the hook judged.
       # Without it a block says why but not what, and a false positive is unjudgeable.
-      input:   ($p.tool_input // $p.last_assistant_message // $p.prompt
+      input:   ($p.tool_input // $p.toolCall.args // $p.last_assistant_message // $p.prompt // $p.lastUserInput
                 | if . == null then null
                   elif type == "string" then .
                   elif (.command | type) == "string" then .command
                   elif (.cmd | type) == "string" then .cmd
+                  elif (.CommandLine | type) == "string" then .CommandLine
                   elif (.file_path | type) == "string"
                     then .file_path + ": " + ((.new_string // .content // .edits // "") | tostring)
+                  elif (.Path | type) == "string"
+                    then .Path + ": " + ((.Replacement // .Content // .Edits // "") | tostring)
+                  elif (.TargetFile | type) == "string"
+                    then .TargetFile + ": " + ((.ReplacementContent // .CodeContent // .ReplacementChunks // "") | tostring)
                   else tostring end
                 | if . == null then null else gsub("\\s+"; " ") | .[0:300] end),
       # What the hook actually did, not just that it ran.
       decision: ($o.hookSpecificOutput.permissionDecision // $o.permissionDecision
                  // $o.decision // (if $code == 2 then "block" else null end)),
-      nudged:  (($o.hookSpecificOutput.additionalContext // $o.additionalContext // "") != ""),
+      nudged:  (($o.hookSpecificOutput.additionalContext // $o.additionalContext // $injected // "") != ""),
       # Why it blocked: the line Rio needs when judging a false positive.
       # No `select` here: an empty result inside object construction silently
       # drops the entire record, which is how the first version lost every
       # quiet hook.
       reason:  (((($o.hookSpecificOutput.permissionDecisionReason // $o.permissionDecisionReason
+                   // $o.reason
                    // $o.hookSpecificOutput.additionalContext // $o.additionalContext
+                   // $injected
                    # Output that is not JSON (plain-text context, or a malformed
                    # deny) is never quiet: keep it so it cannot vanish into runs.tsv.
                    // (if $o == null then $out else "" end))
@@ -123,7 +134,8 @@ LINE="$(jq -nr \
       # Which rules.json rule(s) fired, parsed from run.shs tagged output.
       rule:    (if $hook == "rules/run.sh" then
                   ((($o.hookSpecificOutput.permissionDecisionReason
-                     // $o.hookSpecificOutput.additionalContext // "") + $err)
+                     // $o.hookSpecificOutput.additionalContext
+                     // $o.reason // "") + $err)
                    | [match("(?:\\[rule: |NUDGE \\(rule: |Rule triggered \\()([A-Za-z0-9_.,-]+)").captures[0].string]
                    | first // null)
                 else null end),

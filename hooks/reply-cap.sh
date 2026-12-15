@@ -27,9 +27,17 @@ PAYLOAD="$(cat)"
 reply_will_bounce "$PAYLOAD" || exit 0
 
 if [ "${REPLY_SHORT_ASK:-0}" = 1 ]; then
-  printf 'Reply is %s words of prose; Rio asked in %s words or fewer, so the cap is %s.\n' "$REPLY_WORDS" "$SHORT_ASK_WORDS" "$REPLY_CAP" >&2
+  HEADER="$(printf 'Reply is %s words of prose; Rio asked in %s words or fewer, so the cap is %s.' "$REPLY_WORDS" "$SHORT_ASK_WORDS" "$REPLY_CAP")"
 else
-  printf 'Reply is %s words of prose; the cap is %s.\n' "$REPLY_WORDS" "$REPLY_CAP" >&2
+  HEADER="$(printf 'Reply is %s words of prose; the cap is %s.' "$REPLY_WORDS" "$REPLY_CAP")"
 fi
-printf 'Rio reads all of it, so length is his cost, not yours. Keep the outcome, what he would notice, any decision that needs him, and one line on any bug, risk, or design problem you noticed. Cut everything else, offers and next-task pitches, options not taken, reasoning he did not ask for, restatements of what he just said. Cut whole items, in plain English; never squeeze under the cap by compressing sentences into dense jargon fragments, a short reply Rio cannot read is worse than a long one. Open the retry with a `---` line and `🔄 Trimmed reply:` so Rio can tell the two apart. Then stop again.\n' >&2
+BODY='Rio reads all of it, so length is his cost, not yours. Keep the outcome, what he would notice, any decision that needs him, and one line on any bug, risk, or design problem you noticed. Cut everything else, offers and next-task pitches, options not taken, reasoning he did not ask for, restatements of what he just said. Cut whole items, in plain English; never squeeze under the cap by compressing sentences into dense jargon fragments, a short reply Rio cannot read is worse than a long one. Open the retry with a `---` line and `🔄 Trimmed reply:` so Rio can tell the two apart. Then stop again.'
+
+if [ "${1:-}" = "--antigravity" ] || _reply_is_antigravity "$PAYLOAD"; then
+  jq -nc --arg r "$HEADER
+$BODY" '{decision:"continue", reason:$r}'
+  exit 0
+fi
+
+printf '%s\n%s\n' "$HEADER" "$BODY" >&2
 exit 2

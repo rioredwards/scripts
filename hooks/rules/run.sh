@@ -6,10 +6,10 @@
 # regex and a different sentence. If that is true, a new rule should be a
 # JSON entry, not a new script.
 #
-#   usage:  run.sh <tool|response> [claude|codex]     payload on stdin
+#   usage:  run.sh <tool|response> [claude|codex|antigravity]  payload on stdin
 #
-#   tool      -> Claude PreToolUse. Can remind or deny.
-#   response  -> Claude/Codex Stop. Can remind (bounces the reply back).
+#   tool      -> Claude/Codex/Antigravity PreToolUse. Can remind or deny.
+#   response  -> Claude/Codex/Antigravity Stop. Can remind (bounces the reply back).
 #
 # Tool `remind` rules fire once per context: a marker per (session, agent or main, rule)
 # in lib/rule-markers.sh; compact-reanchor.sh clears them. `deny` always fires.
@@ -33,6 +33,42 @@ PAYLOAD="$(cat)"
 [ -n "$PAYLOAD" ] || exit 0
 
 TOOL=""; TEXT=""; LIMITED=false; INPUT_OVERRIDE=""; PR_BODY=null
+if [ "$KIND" = "tool" ] && [ "$AGENT" = "antigravity" ]; then
+  PAYLOAD="$(printf '%s' "$PAYLOAD" | jq -c '
+    . + {
+      session_id: (.session_id // .conversationId // ""),
+      transcript_path: (.transcript_path // .transcriptPath // "")
+    }
+    | if .tool_name != null then .
+      elif (.toolCall | type) == "object" then
+        (.toolCall.name // "") as $raw
+        | (.toolCall.args | if type == "object" then . else {} end) as $a
+        | if $raw == "run_command" then
+            . + {tool_name: "Bash", tool_input: {command: ($a.CommandLine // "")}}
+          elif ($raw == "write_file" or $raw == "write_to_file") then
+            . + {tool_name: "Write", tool_input: {file_path: ($a.Path // $a.TargetFile // ""), content: ($a.Content // $a.CodeContent // "")}}
+          elif $raw == "edit_file" then
+            if ($a.Edits | type) == "array" then
+              . + {tool_name: "MultiEdit", tool_input: {file_path: ($a.Path // ""), edits: [$a.Edits[] | {old_string: (.Target // ""), new_string: (.Replacement // "")}]}}
+            else
+              . + {tool_name: "Edit", tool_input: {file_path: ($a.Path // ""), old_string: ($a.Target // ""), new_string: ($a.Replacement // "")}}
+            end
+          elif $raw == "replace_file_content" then
+            . + {tool_name: "Edit", tool_input: {file_path: ($a.TargetFile // ""), old_string: ($a.TargetContent // ""), new_string: ($a.ReplacementContent // "")}}
+          elif $raw == "multi_replace_file_content" then
+            . + {tool_name: "MultiEdit", tool_input: {file_path: ($a.TargetFile // ""), edits: [($a.ReplacementChunks // [])[] | {old_string: (.TargetContent // ""), new_string: (.ReplacementContent // "")}]}}
+          elif ($raw == "read_file" or $raw == "view_file") then
+            . + {tool_name: "Read", tool_input: {file_path: ($a.Path // $a.AbsolutePath // "")}}
+          elif $raw == "call_mcp_tool" then
+            . + {
+              tool_name: (if ($a.ServerName // "") != "" and ($a.ToolName // "") != "" then "mcp__" + $a.ServerName + "__" + $a.ToolName else $raw end),
+              tool_input: ($a.Arguments | if type == "string" then (try fromjson catch .) else (. // {}) end)
+            }
+          else
+            . + {tool_name: $raw, tool_input: $a}
+          end
+      else . end' 2>/dev/null)" || exit 0
+fi
 if [ "$KIND" = "tool" ]; then
   TOOL="$(printf '%s' "$PAYLOAD" | jq -r '.tool_name // empty' 2>/dev/null)"
   [ -n "$TOOL" ] || exit 0
@@ -48,17 +84,27 @@ if [ "$KIND" = "tool" ]; then
       PR_BODY="$(printf '%s' "$PAYLOAD" | python3 "$(dirname "$0")/pr-body.py" 2>/dev/null)" || PR_BODY=null ;;
   esac
 else
-  [ "$(printf '%s' "$PAYLOAD" | jq -r '.stop_hook_active // false' 2>/dev/null)" = "true" ] && LIMITED=true
+  if [ "$AGENT" = "antigravity" ]; then
+    TERM_REASON="$(printf '%s' "$PAYLOAD" | jq -r '.terminationReason // empty' 2>/dev/null)"
+    [ -z "$TERM_REASON" ] || [ "$TERM_REASON" = "NO_TOOL_CALL" ] || exit 0
+  fi
+  [ "$(printf '%s' "$PAYLOAD" | jq -r '.stop_hook_active // .continuationActive // false' 2>/dev/null)" = "true" ] && LIMITED=true
   . "$HOME/scripts/hooks/lib/delegate.sh"
   hook_is_delegate "$PAYLOAD" && LIMITED=true
-  TEXT="$(printf '%s' "$PAYLOAD" | jq -r '.last_assistant_message // empty' 2>/dev/null)"
+  TEXT="$(printf '%s' "$PAYLOAD" | jq -r '.last_assistant_message // .prompt_response // empty' 2>/dev/null)"
+  if [ -z "$TEXT" ] && [ "$AGENT" = "antigravity" ]; then
+    TPATH="$(printf '%s' "$PAYLOAD" | jq -r '.transcriptPath // .transcript_path // empty' 2>/dev/null)"
+    if [ -n "$TPATH" ] && [ -f "$TPATH" ]; then
+      TEXT="$(jq -s -r '[.[] | select(.source == "MODEL" and .type == "PLANNER_RESPONSE" and has("content") and .content != "")] | last | .content // empty' "$TPATH" 2>/dev/null)"
+    fi
+  fi
   [ -n "$TEXT" ] || exit 0
   . "$HOME/scripts/hooks/lib/reply-cap-lib.sh"
   reply_is_suggestion "$TEXT" && exit 0
 fi
 
 # `when` gates read this session's knobs (agent-toggle --session), so load them.
-IDS_TSV="$(printf '%s' "$PAYLOAD" | jq -r '[(.session_id // ""), (.agent_id // "")] | @tsv' 2>/dev/null)"
+IDS_TSV="$(printf '%s' "$PAYLOAD" | jq -r '[(.session_id // .conversationId // ""), (.agent_id // "")] | @tsv' 2>/dev/null)"
 AGENT_SESSION_ID="$(printf '%s' "$IDS_TSV" | cut -f1)"
 AGENT_SUB_ID="$(printf '%s' "$IDS_TSV" | cut -f2)"
 export AGENT_SESSION_ID
@@ -93,14 +139,23 @@ MSG="$(printf '%s' "$VERDICT" | cut -f3-)"
 [ -n "$MSG" ] || exit 0
 
 # Mark the reminders about to be shown. A failed marker just means they show again.
-if [ "$KIND" = "tool" ] && [ "$DECISION" = "remind" ] && [ -n "$MARKDIR" ]; then
+# Antigravity PreToolUse has no non-permission reminder channel, so reminders are skipped there.
+if [ "$KIND" = "tool" ] && [ "$DECISION" = "remind" ] && [ "$AGENT" != "antigravity" ] && [ -n "$MARKDIR" ]; then
   if mkdir -p -m 700 "$MARKDIR" 2>/dev/null; then
     for _id in $(printf '%s' "$IDS" | tr ',' ' '); do : > "$MARKDIR/$_id" 2>/dev/null; done
   fi
 fi
 
 if [ "$KIND" = "tool" ]; then
-  # Claude PreToolUse. `allow` on a remind is deliberate: it suppresses the
+  if [ "$AGENT" = "antigravity" ]; then
+    # Antigravity PreToolUse strict protojson: only decision/reason/permissionOverrides/overwrite.
+    # Never emit decision="allow" for a soft remind: allow auto-grants tool permission.
+    if [ "$DECISION" = "deny" ]; then
+      jq -nc --arg r "[rule: $IDS] $MSG" '{decision:"deny", reason:$r}'
+    fi
+    exit 0
+  fi
+  # Claude/Codex PreToolUse. `allow` on a remind is deliberate: it suppresses the
   # permission prompt so the nudge never turns into a question for Rio.
   if [ "$DECISION" = "deny" ]; then
     jq -n --arg r "[rule: $IDS] $MSG" '{hookSpecificOutput:{hookEventName:"PreToolUse",
@@ -110,6 +165,14 @@ if [ "$KIND" = "tool" ]; then
       '{hookSpecificOutput:{hookEventName:"PreToolUse",
         permissionDecision:"allow", additionalContext:$c}}'
   fi
+  exit 0
+fi
+
+if [ "$AGENT" = "antigravity" ]; then
+  # Antigravity Stop strict protojson: exit 0 with decision="continue" to bounce.
+  RETRY_NOTE="$(printf 'Open the retry with a `---` line and `\xf0\x9f\x94\x84 Revised reply:` so Rio can tell it apart from the bounced one, which the desktop app leaves on screen. Then stop again.')"
+  jq -nc --arg r "Rule triggered ($IDS): $MSG
+$RETRY_NOTE" '{decision:"continue", reason:$r}'
   exit 0
 fi
 

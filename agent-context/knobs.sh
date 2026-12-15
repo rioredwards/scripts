@@ -2,10 +2,12 @@
 # Session knobs: what Rio set for this session (attention, quality, appetite,
 # tokens, reply cap) and what each value means, so the agent acts on it.
 #
-#   knobs.sh         the knob lines (SessionStart, via providers/30-knobs.sh)
-#   knobs.sh --hook  UserPromptSubmit hook JSON, only when they changed since
-#                    last injected, so a mid-session dropdown change lands on
-#                    the next prompt and an unchanged one costs nothing
+#   knobs.sh               the knob lines (SessionStart, via providers/30-knobs.sh)
+#   knobs.sh --hook        UserPromptSubmit hook JSON, only when they changed since
+#                          last injected, so a mid-session dropdown change lands on
+#                          the next prompt and an unchanged one costs nothing
+#   knobs.sh --antigravity Antigravity PreInvocation JSON (invocationNum == 0),
+#                          only when knobs changed since last injected
 #
 # Values come through the same loader the enforcing hooks use; AGENT_SESSION_ID
 # (from the hook payload) selects this session's layer. Meanings come from
@@ -16,17 +18,24 @@
 set -euo pipefail
 
 mode="${1:-}"
-case "$mode" in ''|--hook) ;; *) echo "knobs.sh: unknown flag: $mode" >&2; exit 1 ;; esac
+case "$mode" in ''|--hook|--antigravity) ;; *) echo "knobs.sh: unknown flag: $mode" >&2; exit 1 ;; esac
 # Exit 2 would block Rio's prompt (jq exits 2 on a missing file): fail with 1.
-if [ "$mode" = --hook ]; then trap 'exit 1' ERR; fi
+if [ "$mode" = --hook ] || [ "$mode" = --antigravity ]; then trap 'exit 1' ERR; fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 stamps="$HOME/.cache/agent-knobs"
 
-if [ "$mode" = --hook ]; then
+is_antigravity=0
+if [ "$mode" = --hook ] || [ "$mode" = --antigravity ]; then
   payload="$(cat)"
-  AGENT_SESSION_ID="$(printf '%s' "$payload" | jq -r '.session_id // empty')"
-  AGENT_TRANSCRIPT_PATH="$(printf '%s' "$payload" | jq -r '.transcript_path // empty')"
+  if [ "$mode" = --antigravity ] || [ "$(printf '%s' "$payload" | jq -r 'has("conversationId")' 2>/dev/null || true)" = "true" ]; then
+    is_antigravity=1
+    inv_num="$(printf '%s' "$payload" | jq -r '.invocationNum // 0' 2>/dev/null || echo 0)"
+    case "$inv_num" in ''|*[!0-9]*) inv_num=0 ;; esac
+    [ "$inv_num" -gt 0 ] && exit 0
+  fi
+  AGENT_SESSION_ID="$(printf '%s' "$payload" | jq -r '.session_id // .conversationId // empty')"
+  AGENT_TRANSCRIPT_PATH="$(printf '%s' "$payload" | jq -r '.transcript_path // .transcriptPath // empty')"
   export AGENT_SESSION_ID AGENT_TRANSCRIPT_PATH
 fi
 
@@ -41,10 +50,12 @@ fi
 # shellcheck source=/dev/null
 . "$HOME/scripts/agent-hooks-env.sh"
 pace="" pace_err=""
-case "${AGENT_TRANSCRIPT_PATH:-}" in
-  */.codex/*) ;;
-  *) pace="$("$root/usage-pace" 2>&1)" || { pace_err="${pace#usage-pace: }"; pace=""; } ;;
-esac
+if [ "$is_antigravity" -eq 0 ] && [ "${AGENT_HOOK_CLIENT:-}" != "antigravity" ]; then
+  case "${AGENT_TRANSCRIPT_PATH:-}" in
+    */.codex/*|*/antigravity*|*/.gemini/*) ;;
+    *) pace="$("$root/usage-pace" 2>&1)" || { pace_err="${pace#usage-pace: }"; pace=""; } ;;
+  esac
+fi
 knobs="$(jq -r --arg pace "$pace" --arg err "$pace_err" '
   ($pace | split("\t")) as [$lvl, $why]
   | .knobs[] | select(.session and .name != "reply-cap")
@@ -76,13 +87,18 @@ case "${AGENT_SESSION_ID:-}" in
   *) stamp="$stamps/$AGENT_SESSION_ID" ;;
 esac
 
-if [ "$mode" = --hook ]; then
+if [ "$mode" = --hook ] || [ "$mode" = --antigravity ]; then
   [ -n "$stamp" ] || exit 0
   [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$key" ] && exit 0
   mkdir -p "$stamps" && printf '%s' "$key" > "$stamp"
   find "$stamps" -type f -mtime +30 -delete 2>/dev/null || true
-  jq -nc --arg c "Session settings changed (replaces earlier knobs and provider routing):
+  if [ "$is_antigravity" -eq 1 ]; then
+    jq -nc --arg c "Session settings changed (replaces earlier knobs and provider routing):
+$out" '{injectSteps:[{systemMessage:{systemMessage:$c}}]}'
+  else
+    jq -nc --arg c "Session settings changed (replaces earlier knobs and provider routing):
 $out" '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$c}}'
+  fi
 else
   [ -z "$stamp" ] || { mkdir -p "$stamps" && printf '%s' "$key" > "$stamp"; }
   echo "$out"

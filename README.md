@@ -37,7 +37,6 @@ Small personal command wrappers and automation helpers. App-sized tools live in 
 - `hooks/lib/decisions-lib.sh` - shared client for OpenAI's Decisions API (<1s); used by attention-judge. It sends yes/no questions only; the API also picks one of many options and scores (`screenshot-enrich` sends `choice` itself). Agents: load `utils:decisions-api` before judging what the API can do.
 - `agent-toggle` - flip agent-hook knobs (speak, audio, text, ...) from anywhere, including over SSH; `--session ID` sets one session's knobs (attention, quality, appetite, tokens, reply cap). Every knob lives in `agent-knobs.json`; `agent-toggle` lists them.
 - `agent-hooks-env.sh` - shared profile loader sourced by hook scripts (env, then session, then local, then synced profile).
-- `agy-write-guard` - Antigravity pre-tool hook that denies write tools unless `AGY_WRITE_GUARD=allow`.
 - `automation-cue.sh` - show or hide a fullscreen automation cue via Hammerspoon: `start` | `stop`.
 - `send-to-claude` - send a message to the Claude desktop app and print its reply.
 - `send-to-chatgpt` - drive the ChatGPT web app in a dedicated logged-in Chrome and return its reply.

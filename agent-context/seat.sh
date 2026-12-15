@@ -3,9 +3,10 @@
 # Runs at SessionStart (via providers/10-machine.sh) and on every prompt
 # (UserPromptSubmit), because he moves between devices mid-session.
 #
-#   seat.sh            one "Seat:" line
-#   seat.sh --machine  "Machine:" line first (the SessionStart provider)
-#   seat.sh --hook     the Seat line as UserPromptSubmit hook JSON
+#   seat.sh               one "Seat:" line
+#   seat.sh --machine     "Machine:" line first (the SessionStart provider)
+#   seat.sh --hook        the Seat line as UserPromptSubmit hook JSON
+#   seat.sh --antigravity the Seat line as Antigravity PreInvocation JSON (invocationNum == 0)
 #
 # Signal: keyboard/mouse idle time per Mac. Typing or clicking the prompt
 # resets it to ~0 on the Mac he is at, so it answers "who just sent this"
@@ -32,7 +33,19 @@ THRESHOLD=60 # seconds of idle after which Rio is not at that Mac
 BOTH_WINDOW=1200 # the other Mac used within this (its display-sleep time) = on both Macs
 
 mode="${1:-}"
-case "$mode" in ''|--machine|--hook) ;; *) echo "seat.sh: unknown flag: $mode" >&2; exit 1 ;; esac
+case "$mode" in ''|--machine|--hook|--antigravity) ;; *) echo "seat.sh: unknown flag: $mode" >&2; exit 1 ;; esac
+
+is_antigravity=0
+if [ "$mode" = --antigravity ] || [ "$mode" = --hook ]; then
+  payload=""
+  [ -t 0 ] || payload="$(cat)"
+  if [ "$mode" = --antigravity ] || [ "$(printf '%s' "$payload" | jq -r 'has("conversationId")' 2>/dev/null || true)" = "true" ]; then
+    is_antigravity=1
+    inv_num="$(printf '%s' "$payload" | jq -r '.invocationNum // 0' 2>/dev/null || echo 0)"
+    case "$inv_num" in ''|*[!0-9]*) inv_num=0 ;; esac
+    [ "$inv_num" -gt 0 ] && exit 0
+  fi
+fi
 
 host=${SEAT_HOST:-$(scutil --get LocalHostName)}
 host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
@@ -128,6 +141,12 @@ fi
 
 case "$mode" in
   --machine) printf 'Machine: %s\n%s\n' "$machine" "$seat" ;;
-  --hook) jq -nc --arg c "$seat" '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$c}}' ;;
+  --hook|--antigravity)
+    if [ "$is_antigravity" -eq 1 ]; then
+      jq -nc --arg c "$seat" '{injectSteps:[{systemMessage:{systemMessage:$c}}]}'
+    else
+      jq -nc --arg c "$seat" '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$c}}'
+    fi
+    ;;
   *) echo "$seat" ;;
 esac

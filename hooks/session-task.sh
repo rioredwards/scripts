@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# session-task.sh: UserPromptSubmit (Claude and Codex). Until the session has an Asana task tag (or `none`), every
-# prompt hands the agent Rio's open tasks and the command to record one (issue #67). Usage: session-task.sh [claude|codex].
+# session-task.sh: UserPromptSubmit (Claude and Codex) / PreInvocation (Antigravity). Until the session has an Asana task tag (or `none`), every
+# prompt hands the agent Rio's open tasks and the command to record one (issue #67). Usage: session-task.sh [claude|codex|antigravity].
 # Logic: ~/dev/project-manager/scripts/session_task.py.
 set -uo pipefail
 . "$HOME/scripts/hooks/lib/delegate.sh"
