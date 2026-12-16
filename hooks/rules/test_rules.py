@@ -496,6 +496,20 @@ class RulesTests(unittest.TestCase):
         payload = {"tool_name": "mcp__node_repl__js", "tool_input": {"code": "await electron.launch({})"}}
         self.assertIn("visible-tests-need-consent", self.run_hook("tool", payload).stdout)
 
+    def test_gmail_work_profile_link(self):
+        for agent in ("claude", "codex"):
+            for account, fragment, expected in (
+                ("rio%40straightawaycocktails.com", "all/1a238bc69de98f2d", 2),
+                ("rio@straightawaycocktails.com", "search/from%3Ateam", 2),
+                ("0", "all/1a238bc69de98f2d", 0),
+                ("0", "search/rfc822msgid%3Ario%40straightawaycocktails.com", 0),
+                ("1", "inbox/123", 0),
+            ):
+                with self.subTest(agent=agent, account=account, fragment=fragment):
+                    link = f"https://mail.google.com/mail/u/{account}/#{fragment}"
+                    result = self.run_hook("response", {"last_assistant_message": f"[Mail]({link})"}, agent)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_em_dash_replies_pass(self):
         """Em dashes only matter in files; replies are never bounced for them."""
         for agent in ("claude", "codex"):

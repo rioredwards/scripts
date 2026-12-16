@@ -58,6 +58,15 @@
       "text": "Rio prefers `trash` over `rm`, deletions stay recoverable. This command is allowed and will run. Use `rm` only when it is genuinely right: CI cleanup, temp/build artifacts, or a path Trash cannot handle."
     },
     {
+      "id": "gmail-work-profile-link",
+      "on": "response",
+      "match": {
+        "text": "(?i)https://mail[.]google[.]com/mail/u/rio(?:%40|@)straightawaycocktails[.]com/"
+      },
+      "do": "remind",
+      "text": "Gmail returns 404 for this account path. Use https://mail.google.com/mail/u/0/ in Rio’s Work Chrome profile and preserve the thread or search fragment. Verify the target in work Gmail."
+    },
+    {
       "id": "no-fallbacks",
       "on": "response",
       "match": {
