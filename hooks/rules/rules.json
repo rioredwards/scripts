@@ -302,12 +302,22 @@
       "id": "no-draft-pr",
       "on": "tool",
       "match": {
-        "tool": "^Bash$",
+        "tool": "^(Bash|exec_command|shell)$",
         "input": "gh[[:space:]]+pr[[:space:]]+create[^\\n]*([[:space:]]--draft|[[:space:]]-d([[:space:]]|$))"
       },
       "unless": "RIO_DRAFT_OK=1",
       "do": "deny",
       "text": "BLOCKED: Rio never wants a PR opened as a draft unless he asked for one in this conversation. Re-run without `--draft`/`-d`. If he did explicitly ask, prefix the command with `RIO_DRAFT_OK=1 `."
+    },
+    {
+      "id": "no-draft-pr-structured",
+      "on": "tool",
+      "match": {
+        "tool": "(^|__|github_)(pull_request_create|create_pull_request)$",
+        "content": "\"draft\"[[:space:]]*:[[:space:]]*true([[:space:]]*[,}])"
+      },
+      "do": "deny",
+      "text": "BLOCKED: Rio permits draft PRs only when he explicitly asks for one. Create this PR with draft disabled. If Rio explicitly asked for a draft, use the CLI with the documented RIO_DRAFT_OK=1 prefix."
     },
     {
       "id": "no-piped-git-push",

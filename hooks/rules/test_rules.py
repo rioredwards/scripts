@@ -67,6 +67,7 @@ class RulesTests(unittest.TestCase):
             "test_registered_commands", "test_broken_knob_registry_keeps_ungated_rules", "test_shell_projection_errors_do_not_hide_path_denies",
             "test_pr_summaries_keep_the_length_cap_and_override", "test_pr_bodies_require_the_loc_table",
             "test_prepared_pr_body_files", "test_structured_pr_bodies", "test_pr_api_bodies",
+            "test_no_draft_pr",
         }
         batch_response = self._testMethodName in ("test_asks_must_name_step_5", "test_away_bounces_every_question", "test_pr_issue_titles")
         if not delegate and not extra_env and ((kind == "tool" and self._testMethodName not in shell_checks) or batch_response):
@@ -114,6 +115,33 @@ class RulesTests(unittest.TestCase):
         else:
             return subprocess.CompletedProcess([], 0, "", "")
         return subprocess.CompletedProcess([], 0, json.dumps(output, indent=2) + "\n", "")
+
+    def test_no_draft_pr(self):
+        body = "Can you review this change?\n\n| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"
+        command = f"gh pr create --draft --body '{body}'"
+        cases = [
+            ("claude", "Bash", {"command": command}, "no-draft-pr"),
+            ("codex", "exec_command", {"command": command}, "no-draft-pr"),
+            ("codex", "exec_command", {"command": "RIO_DRAFT_OK=1 " + command}, None),
+            ("codex", "exec_command", {"command": "gh pr ready 902"}, None),
+        ]
+        for tool in ("mcp__codex_apps__github__create_pull_request",
+                     "mcp__t3_code__pull_request_create"):
+            cases.extend([
+                ("codex", tool, {"body": body, "draft": True}, "no-draft-pr-structured"),
+                ("codex", tool, {"body": body, "draft": False}, None),
+                ("codex", tool, {"body": body + 'Example: {"draft":true}'}, None),
+            ])
+        for agent, tool, args, rule in cases:
+            with self.subTest(agent=agent, tool=tool, args=args):
+                result = self.run_hook("tool", {"tool_name": tool, "tool_input": args}, agent)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                decision = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
+                if rule:
+                    self.assertEqual(decision.get("permissionDecision"), "deny")
+                    self.assertIn(f"[rule: {rule}]", decision["permissionDecisionReason"])
+                else:
+                    self.assertNotEqual(decision.get("permissionDecision"), "deny")
 
     def test_shell_projection_errors_do_not_hide_path_denies(self):
         payload = {"tool_name": "MultiEdit", "tool_input": {
