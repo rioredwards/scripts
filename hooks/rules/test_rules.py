@@ -316,6 +316,23 @@ class RulesTests(unittest.TestCase):
             result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: 'gh pr edit 1 --body "$(pr-loc) Fix the import. Local checks pass."'}}, agent)
             self.assertNotIn('"permissionDecision": "deny"', result.stdout)
 
+    def test_pr_parser_returns_promptly_for_directory_change_with_semicolon(self):
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {
+                "command": "cd /tmp/straightaway-project-for-parser-test; gh pr list",
+            },
+        }
+        result = subprocess.run(
+            ["python3", str(ROOT / "pr-body.py")],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=2,
+        )
+        self.assertIsNone(json.loads(result.stdout))
+
     def test_pr_bodies_require_the_loc_table(self):
         denied = [
             "gh pr create --title t --body 'Fix the import.'",

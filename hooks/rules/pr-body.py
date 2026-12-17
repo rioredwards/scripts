@@ -13,7 +13,10 @@ STRUCTURED = re.compile(
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)
 # A flat shell word may contain adjacent quoted and unquoted pieces. Operators and
 # unquoted newlines end this limited grammar. The existing rules handle compound calls.
-WORD = re.compile(r"""(?:[^\s'"\\;&|<>()]+|\\[^\n]|'[^']*'|"(?:[^"\\]|\\.)*")+""")
+# Consume an unquoted run as a whole. If a following delimiter is missing,
+# backtracking cannot partition the same run into shorter adjacent pieces.
+PLAIN_WORD = r"""[^\s'"\\;&|<>()]"""
+WORD = re.compile(rf"""(?:{PLAIN_WORD}+(?!{PLAIN_WORD})|\\[^\n]|'[^']*'|"(?:[^"\\]|\\.)*")+""")
 CHANGE_DIRECTORY = re.compile(r"^cd[ \t]+(" + WORD.pattern + r")[ \t]*&&[ \t]*")
 LOC_SUBSTITUTION = re.compile(r"""^"\$\(pr-loc(?: [\w./~^:@{}+-]+)?\)""")
 FLAGS_WITH_VALUES = {
