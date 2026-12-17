@@ -81,6 +81,8 @@ block a stop, so it would match rules and let the reply through anyway.
   `compact-reanchor.sh` clears the session's markers on compaction (Claude and Codex),
   so reminders return. `deny` always fires. A missing or odd session id, or a marker
   write failure, means the rule fires every time. Parallel calls may both fire.
+  The standalone task-start advisory uses the same main-agent directory and
+  compaction reset, with `task-start-note` reserved for its marker.
 - **Not replaced:** `issue-skill-guard.sh` and `loop-reminder.sh` have their own
   gating logic.
 

@@ -15,13 +15,21 @@ set -uo pipefail
 
 command -v jq >/dev/null 2>&1 || exit 0
 . "$HOME/scripts/hooks/lib/delegate.sh"
-. "$HOME/scripts/hooks/lib/rule-markers.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib/rule-markers.sh"
 
 INPUT="$(cat)"
 SID="$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)"
 [ -n "$SID" ] || exit 0
-rule_markers_clear "$SID"
+reset_failed=""
+rule_markers_clear "$SID" || reset_failed=1
 hook_is_delegate "$INPUT" && exit 0
+if [ -n "$reset_failed" ]; then
+  cat <<'EOF'
+Could not reset the context reminders. For a new task or a follow-up that needs past context,
+start with utils:sesh, then core:explore for non-trivial research or diagnosis. Use core:captain
+and core:loop for substantial work, and handle tiny tasks directly.
+EOF
+fi
 
 cat <<'EOF'
 📌 Context was just compacted, so this is long-running work. Rio's rule: big work needs his yes on

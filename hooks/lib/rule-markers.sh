@@ -19,6 +19,5 @@ rule_marker_dir() {
 
 rule_markers_clear() {
   case "${1:-}" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
-  rm -rf "${AGENT_RULES_STATE_DIR:-/tmp}"/agent-rules-"$1"-* 2>/dev/null
-  return 0
+  rm -rf "${AGENT_RULES_STATE_DIR:-/tmp}"/agent-rules-"$1"-*
 }
