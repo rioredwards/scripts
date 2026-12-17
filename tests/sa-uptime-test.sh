@@ -92,16 +92,22 @@ check("retry only text", out().startswith("text: URGENT") and "inbox" not in out
 reset(); r = run(); check("then silent", out() == "")
 # dry run: prints, sends nothing, writes nothing
 (tmp / "state/state.json").unlink()
+log_file = tmp / "log"
+log_before = b"x\n" * 5000
+log_file.write_bytes(log_before)
+log_mtime = log_file.stat().st_mtime_ns
 r = run("--dry-run")
 check("dry exit 0", r.returncode == 0, r.stderr)
-check("dry prints", "would send text: URGENT" in r.stdout and "would send inbox" in r.stdout, r.stdout)
+check("dry prints", all(s in r.stdout for s in ("attempt 1 failed", "DOWN:", "would send text: URGENT", "would send inbox")), r.stdout)
 check("dry sends nothing", out() == "" and not (tmp / "state/state.json").exists())
+check("dry leaves log untouched", log_file.read_bytes() == log_before and log_file.stat().st_mtime_ns == log_mtime)
 # corrupt state fails loud
 (tmp / "state").mkdir(exist_ok=True); (tmp / "state/state.json").write_text("{nope")
+r = run("--dry-run")
+check("dry corrupt state prints error", r.returncode == 1 and "ERROR:" in r.stdout, r.stdout)
+check("dry error leaves log untouched", log_file.read_bytes() == log_before and log_file.stat().st_mtime_ns == log_mtime)
 r = run(); check("corrupt state exit 1", r.returncode == 1)
-# log bounded
-(tmp / "log").write_text("x\n" * 5000); (tmp / "state/state.json").unlink()
-run("--dry-run"); check("log trimmed", len((tmp / "log").read_text().splitlines()) <= 520)
+check("normal error persisted and trimmed the log", "ERROR:" in log_file.read_text() and len(log_file.read_text().splitlines()) <= 520)
 
 print(f"sa-uptime-test: {passed} passed, {len(failures)} failed")
 for f in failures: print("FAIL", f)
