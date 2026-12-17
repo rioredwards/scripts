@@ -56,7 +56,7 @@ case "$TOOL" in
 esac
 
 if [ "$KIND" = login ]; then
-  MSG="Google sign-in is dead or missing on $USED. That is a login problem, not a blocked file: do not call the file blocked, switch sources, or hand the task to Rio. Rio has two Google accounts (work: gws; personal: gog; native connectors may be on either). Do the same work with $TRY. If the file lives only in the account whose login died, share it to Rio's other account with the Drive connector (share_file), then read or edit it there. Finish the task, then tell Rio in one line which login needs his sign-in (gog: \`gog auth add <personal address>\`, see MACHINE_SETUP.md)."
+  MSG="Google sign-in is dead or missing on $USED. That is a login problem, not a blocked file. Rio has two Google accounts (work: gws; personal: gog; native connectors may be on either). Retry the same work with $TRY. If the file is available only on the signed-out account, request sign-in or get Rio's explicit approval before changing file sharing, even to his other account. Tell Rio in one line which login needs his sign-in (gog: \`gog auth add <personal address>\`, see MACHINE_SETUP.md)."
 else
   MSG="Google access failed on $USED. Rio has two Google accounts (work: gws; personal: gog; native connectors may be on either). Before calling this file blocked, unshared or missing, or using a substitute source, retry the same read with $TRY. Only if every route fails, report which accounts you tried and ask Rio for access."
 fi
