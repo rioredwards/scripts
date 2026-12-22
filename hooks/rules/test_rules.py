@@ -838,7 +838,7 @@ class RulesTests(unittest.TestCase):
             return ("Edit", {"file_path": path, "old_string": "a", "new_string": new})
         reminded = [
             edit(home + "/dev/agent-skills/DESIGN.md", "Current routing experiment: explicit only."),
-            edit(home + "/.dotfiles/.agents/AGENTS.md", "Use X for now."),
+            edit(home + "/.dotfiles/.claude/skills/x/SKILL.md", "Use X for now."),
             edit(home + "/dev/p/AGENTS.md", "A pilot of the new flow."),
             edit(home + "/dev/p/plugins/u/skills/s/SKILL.md", "Temporary shortcut: skip the check."),
             edit(home + "/dev/p/README.md", "Trial: run it for a bit."),
@@ -1341,8 +1341,7 @@ class RulesTests(unittest.TestCase):
         for tool, inp in reminded:
             with self.subTest(reminded=tool):
                 out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp})
-                self.assertIn("Keep it short and true after the cells change", out.stdout)
-                self.assertIn("pending or confirmed status in sheet cells", out.stdout)
+                self.assertIn("core:present (ref/sheets-copy.md)", out.stdout)
                 self.assertNotIn('"deny"', out.stdout)
         for tool, inp in quiet:
             with self.subTest(quiet=inp):
@@ -1353,7 +1352,7 @@ class RulesTests(unittest.TestCase):
         """Edit/Write into Rio's system files get the utils:grumbo nudge; other paths do not."""
         hit = [
             ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"}),
-            ("Write", {"file_path": "/Users/x/.dotfiles/.agents/AGENTS.md", "content": "hi"}),
+            ("Write", {"file_path": "/Users/x/.dotfiles/.claude/agents/x.md", "content": "hi"}),
             ("Edit", {"file_path": "/Users/x/scripts/hooks/rules/rules.json", "old_string": "a", "new_string": "b"}),
             ("Edit", {"file_path": "/Users/x/.dotfiles/MACHINE_SETUP.md", "old_string": "a", "new_string": "b"}),
         ]
@@ -1512,10 +1511,10 @@ class RulesTests(unittest.TestCase):
         for agent in ("claude", "codex"):
             for name, data in hits:
                 with self.subTest(agent=agent, hit=data):
-                    self.assertIn("Global rules file", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
+                    self.assertIn("the global rules file loads", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
             for name, data in misses:
                 with self.subTest(agent=agent, miss=data):
-                    self.assertNotIn("Global rules file", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
+                    self.assertNotIn("the global rules file loads", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
 
     def test_global_rules_placement_resolves_relative_paths_from_cwd(self):
         home = self.HOME_X
@@ -1532,6 +1531,68 @@ class RulesTests(unittest.TestCase):
                     with self.subTest(agent=agent, cwd=cwd, path=path, shape=data):
                         out = self.run_hook("tool", {"cwd": cwd, "tool_name": name, "tool_input": data}, agent).stdout
                         self.assertEqual("global-rules-placement" in out, global_file)
+
+    def test_global_rules_placement_blocks_additions_only(self):
+        home = self.HOME_X
+        target = home + "/.dotfiles/.agents/AGENTS.md"
+        for path in (target, home + "/.codex/AGENTS.md", home + "/dev/agent-skills/GLOBAL-AGENTS.md"):
+            for name, data in self.all_shapes(path, "+- Vercel variables: plain config is type Config."):
+                for _ in range(2):  # a block, so it holds on the second try too
+                    with self.subTest(path=path, tool=name):
+                        out = self.call(name, data)
+                        self.assertIn('"deny"', out)
+                        self.assertIn("RIO_GLOBAL_RULE_OK=1", out)
+        multi = {"file_path": target, "edits": [{"old_string": "a", "new_string": ""}, {"old_string": "b", "new_string": "c"}]}
+        self.assertIn('"deny"', self.call("MultiEdit", multi))
+        # Deleting text is always fine.
+        multi["edits"][1]["new_string"] = ""
+        gone = "*** Begin Patch\n*** Update File: " + target + "\n@@\n keep\n-old rule\n*** End Patch"
+        for name, data in (("Edit", {"file_path": target, "old_string": "a", "new_string": ""}), ("MultiEdit", multi),
+                           ("apply_patch", {"command": gone}), ("apply_patch", gone)):
+            with self.subTest(deletes=name):
+                self.assertNotIn('"deny"', self.call(name, data, session=""))
+        for quiet in (home + "/dev/app/.claude/CLAUDE.md", home + "/dev/app/AGENTS.md", home + "/dev/agent-skills/AGENTS.md"):
+            for name, data in self.all_shapes(quiet, "+- x"):
+                with self.subTest(quiet=quiet, tool=name):
+                    self.assertNotIn('"deny"', self.call(name, data, session=""))
+
+    def test_global_rules_placement_covers_shell_writes(self):
+        python_edit = ("cd ~/.dotfiles && python3 - <<'E'\nimport pathlib\np=pathlib.Path('.agents/AGENTS.md'); s=p.read_text()\n"
+                       "p.write_text(s.replace('a','b'))\nE")
+        blocked = [
+            python_edit,
+            "echo '- x' >> ~/.agents/AGENTS.md",
+            'cat > "$HOME/.claude/CLAUDE.md" <<E\nx\nE',
+            "printf x | tee -a " + self.HOME_X + "/.codex/AGENTS.md",
+            "sed -i '' 's/a/b; c/' ~/.dotfiles/.agents/AGENTS.md",
+            "perl -0pi -e 's/a/b/' ~/.agents/AGENTS.md",
+            "cp /tmp/new.md ~/.dotfiles/.agents/AGENTS.md",
+            "cd ~/dev/agent-skills && echo x >> GLOBAL-AGENTS.md",
+            "cd ~/.dotfiles; echo x >> .agents/AGENTS.md",
+            "python3 -c \"open('" + self.HOME_X + "/.agents/AGENTS.md','a').write('x')\"",
+            "ssh macbook 'echo x >> ~/.agents/AGENTS.md'",
+            "echo RIO_GLOBAL_RULE_OK=1; echo x >> ~/.agents/AGENTS.md",
+        ]
+        allowed = [
+            "RIO_GLOBAL_RULE_OK=1 " + blocked[1],
+            python_edit.replace("&& python3", "&& RIO_GLOBAL_RULE_OK=1 python3"),
+            "cat ~/.agents/AGENTS.md",
+            "grep -n Vercel ~/.agents/AGENTS.md > /tmp/out",
+            "wc -w ~/.agents/AGENTS.md 2>/dev/null; echo x > /tmp/y",
+            "cp ~/.agents/AGENTS.md /tmp/backup.md",
+            "sed -n 1,20p ~/.agents/AGENTS.md",
+            "cd ~/.dotfiles && git commit -m 'trim' .agents/AGENTS.md && git push",
+            "cat > /tmp/report.md <<E\nThe rule in `~/.agents/AGENTS.md` was removed.\nE",
+            "cd ~/dev/app && echo x >> .claude/CLAUDE.md",
+            "echo x >> ~/dev/app/AGENTS.md",
+            "git -C ~/.dotfiles checkout HEAD~1 -- .agents/AGENTS.md",
+        ]
+        for agent, tool, key in (("claude", "Bash", "command"), ("codex", "exec_command", "cmd")):
+            for commands, denied in ((blocked, True), (allowed, False)):
+                for command in commands:
+                    with self.subTest(agent=agent, command=command):
+                        out = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: command}}, agent).stdout
+                        self.assertEqual("the global rules file loads" in out, denied)
 
     # --- once per context, match.path, instruction files (hook engine tracer) ---
 
@@ -1658,7 +1719,7 @@ class RulesTests(unittest.TestCase):
         ("run it once the way he would", "/Users/x/scripts/foo", "/Users/x/dev/app/src/a.ts", "+x"),
         ("hardcoded home path", "/Users/x/dev/app/a.ts", None, "+path = '/Users/rioredwards/x'"),
         ("hand-drawn SVG", "/Users/x/dev/app/logo.html", None, "+<svg viewBox='0 0 1 1'></svg>"),
-        ("Global rules file", "/Users/x/.dotfiles/.agents/AGENTS.md", "/Users/x/dev/app/AGENTS.md", "+- x"),
+        ("the global rules file loads", "/Users/x/.dotfiles/.agents/AGENTS.md", "/Users/x/dev/app/AGENTS.md", "+- x"),
         ("Mac Mini", "/Users/x/Library/LaunchAgents/com.rio.job.plist", "/Users/x/dev/notes.md", "+x"),
         ("review: YYYY-MM-DD", "/Users/x/dev/app/CLAUDE.md", "/Users/x/dev/app/notes.txt", "+a trial for now"),
     )

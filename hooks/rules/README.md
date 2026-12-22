@@ -98,6 +98,15 @@ constructed by executed code. These rules do not scan or rewrite existing files.
 
 Claude subagent registration follows [the hook reference](https://code.claude.com/docs/en/hooks#subagentstop). New registrations require a fresh Claude session.
 
+## Global rules file
+
+`global-rules-placement` denies any edit that adds text to the global `AGENTS.md` (all its installed
+paths and the `GLOBAL-AGENTS.md` link); `global-rules-placement-shell` does the same for shell writes.
+Edits that only delete pass with the edit tools. `RIO_GLOBAL_RULE_OK=1 ` before a shell write is the
+way through when Rio asked for the rule or the edit only shortens, corrects or moves out text; his
+words go in the commit message. The prefix is the agent's own claim, not proof. A script file that
+does the write is not seen. Ledger: L-0002.
+
 ## Subagent models
 
 `subagent-model-size` reminds, never blocks: a Claude `Agent`, Codex `spawn_agent` or T3 Code
