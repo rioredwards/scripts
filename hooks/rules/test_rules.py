@@ -1572,6 +1572,17 @@ class RulesTests(unittest.TestCase):
             "python3 -c \"open('" + self.HOME_X + "/.agents/AGENTS.md','a').write('x')\"",
             "ssh macbook 'echo x >> ~/.agents/AGENTS.md'",
             "echo RIO_GLOBAL_RULE_OK=1; echo x >> ~/.agents/AGENTS.md",
+            "cd ~/.agents && echo x >> AGENTS.md",
+            "cd ~/.claude && echo x >> CLAUDE.md",
+            "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: ~/.agents/AGENTS.md\n@@\n+- x\n*** End Patch\nEOF",
+            'F=~/.agents/AGENTS.md; echo x >> "$F"',
+            "python3 - <<'E'\np=Path.home()/'.agents/AGENTS.md'\np.write_text('x')\nE",
+            "cd ~/.dotfiles && python3 - <<'E'\np='.agents/AGENTS.md'\nopen(p,'w').write('x')\nE",
+            "echo x | tee --append ~/.agents/AGENTS.md",
+            "sed --in-place 's/a/b/' ~/.agents/AGENTS.md",
+            "cp /tmp/new.md ~/.agents/AGENTS.md 2>/dev/null",
+            'echo x >> "$HOME"/.agents/AGENTS.md',
+            "echo x >| ~/.agents/AGENTS.md",
         ]
         allowed = [
             "RIO_GLOBAL_RULE_OK=1 " + blocked[1],
@@ -1585,6 +1596,10 @@ class RulesTests(unittest.TestCase):
             "cat > /tmp/report.md <<E\nThe rule in `~/.agents/AGENTS.md` was removed.\nE",
             "cd ~/dev/app && echo x >> .claude/CLAUDE.md",
             "echo x >> ~/dev/app/AGENTS.md",
+            "python3 -c \"import sys; t=open('/Users/x/.agents/AGENTS.md').read(); sys.stdout.write(t)\"",
+            'git commit -m "Block writes like echo x >> ~/.agents/AGENTS.md"',
+            "gh issue create --title t --body 'agents ran cp new.md ~/.agents/AGENTS.md'",
+            "rg -n '>> ~/.agents/AGENTS.md' ~/scripts",
             "git -C ~/.dotfiles checkout HEAD~1 -- .agents/AGENTS.md",
         ]
         for agent, tool, key in (("claude", "Bash", "command"), ("codex", "exec_command", "cmd")):

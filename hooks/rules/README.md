@@ -102,10 +102,10 @@ Claude subagent registration follows [the hook reference](https://code.claude.co
 
 `global-rules-placement` denies any edit that adds text to the global `AGENTS.md` (all its installed
 paths and the `GLOBAL-AGENTS.md` link); `global-rules-placement-shell` does the same for shell writes.
-Edits that only delete pass with the edit tools. `RIO_GLOBAL_RULE_OK=1 ` before a shell write is the
+A deletion passes as an Edit with an empty `new_string` or a patch with no added lines. `RIO_GLOBAL_RULE_OK=1 ` before a shell write is the
 way through when Rio asked for the rule or the edit only shortens, corrects or moves out text; his
-words go in the commit message. The prefix is the agent's own claim, not proof. A script file that
-does the write is not seen. Ledger: L-0002.
+words go in the commit message. The prefix is the agent's own claim, not proof. Not seen: a
+script file run later, or a relative path from a shell already in the folder. Ledger: L-0002.
 
 ## Subagent models
 
