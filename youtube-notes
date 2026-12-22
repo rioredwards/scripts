@@ -6,10 +6,11 @@ usage() {
 Usage: youtube-notes URL [NEW_OUTPUT_DIR]
        youtube-notes --version
 
-Extract timestamped captions and on-screen slide text using cue-kit.
-Prints the path to notes.md. The output folder also holds slide screenshots
-and metadata.json with video details, chapters, and up to 10 top comments.
-Uses a temporary output folder unless you provide a new folder path.
+Extract timestamped captions and what is on screen, for any kind of video.
+Prints the path to notes.md. The output folder also holds overview sheets
+(frames sampled evenly across the video), slide screenshots where the picture
+holds still, and metadata.json with video details, chapters, and up to 10 top
+comments. Uses a temporary output folder unless you provide a new folder path.
 EOF
 }
 
@@ -49,7 +50,7 @@ output_dir=$(cd "$output_dir" && pwd -P)
 
 cleanup() {
     rm -rf "$output_dir/download" "$output_dir/frames"
-    rm -f "$output_dir/notes.in-progress" "$output_dir/metadata.in-progress" "$output_dir/metadata.raw"
+    rm -f "$output_dir/notes.in-progress" "$output_dir/notes.raw" "$output_dir/metadata.in-progress" "$output_dir/metadata.raw"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -73,6 +74,36 @@ jq -es '
 mv "$output_dir/metadata.in-progress" "$output_dir/metadata.json"
 
 uvx --from "$package" cue-kit "$1" --mode lecture-notes --ocr --no-whisper \
-    --resolution 1920 --out-dir "$output_dir" > "$output_dir/notes.in-progress"
-mv "$output_dir/notes.in-progress" "$output_dir/notes.md"
+    --resolution 1920 --out-dir "$output_dir" > "$output_dir/notes.raw"
+
+# Slide detection only sees still pictures. cue-kit also samples frames at even
+# intervals, so tile those into sheets that cover any kind of video.
+printf '[youtube-notes] building overview sheets…\n' >&2
+mkdir "$output_dir/overview"
+ffmpeg -hide_banner -loglevel error -i "$output_dir/frames/frame_%04d.jpg" \
+    -vf 'scale=360:-2,tile=5x4:padding=4' -q:v 4 "$output_dir/overview/sheet_%02d.jpg"
+frame_count=$(find "$output_dir/frames" -name 'frame_*.jpg' | wc -l | tr -d ' ')
+spacing=$(jq -r --argjson n "$frame_count" '.duration / $n * 10 | round / 10' "$output_dir/metadata.json")
+
+{
+    printf '## What is on screen\n\n'
+    printf '%s frames sampled about every %s s, in reading order (left to right, top to bottom, 20 per sheet).\n' \
+        "$frame_count" "$spacing"
+    printf 'Look at these for visuals. The slide sections below only catch moments where the picture holds still,\n'
+    printf 'so a video without slides may show just one.\n\n'
+    for sheet in "$output_dir"/overview/sheet_*.jpg; do
+        printf -- '- `%s`\n' "$sheet"
+    done
+    printf '\n'
+} > "$output_dir/notes.in-progress"
+
+# Place the section ahead of the first slide.
+awk -v section="$output_dir/notes.in-progress" '
+    !done && /^## / {
+        while ((getline line < section) > 0) print line
+        done = 1
+    }
+    { print }
+    END { if (!done) exit 1 }
+' "$output_dir/notes.raw" > "$output_dir/notes.md"
 printf '%s\n' "$output_dir/notes.md"
