@@ -141,6 +141,28 @@ class LeaseTests(unittest.TestCase):
                 lease.main(["stop-pid", "45678"])
             pm2.assert_not_called()
 
+    def clear(self, *procs):
+        with patch.object(lease, "processes", return_value=list(procs)), patch.object(lease, "pm2") as pm2:
+            lease.clear_name("dev-app-abc123")
+        return [call.args for call in pm2.call_args_list]
+
+    def test_clear_name_removes_stopped_leftovers_without_a_lease(self):
+        # After a reboot pm2 reports pid 0 or no pid at all, and the sweep has dropped the lease.
+        self.assertEqual(self.clear(proc(pm_id=3, pid=0), proc(pm_id=4, pid=None), proc(pm_id=5, name="other")),
+                         [("delete", "3"), ("delete", "4")])
+
+    def test_clear_name_stops_owned_server_and_drops_its_lease(self):
+        self.save()
+        self.assertEqual(self.clear(proc()), [("delete", "3")])
+        self.assertEqual(lease.records(), [])
+
+    def test_clear_name_refuses_running_server_without_a_lease(self):
+        with patch.object(lease, "processes", return_value=[proc(pm_id=2, pid=0), proc()]), \
+                patch.object(lease, "pm2") as pm2:
+            with self.assertRaisesRegex(RuntimeError, "without an owned lease"):
+                lease.clear_name("dev-app-abc123")
+            pm2.assert_not_called()
+
     def test_no_daemon_means_no_processes_and_no_spawn(self):
         with patch.dict(os.environ, {"PM2_HOME": self.temp.name}), patch.object(lease, "pm2") as pm2:
             self.assertEqual(lease.processes(), [])
