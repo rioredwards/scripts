@@ -164,10 +164,11 @@ VERDICT="$(
 # Working again: a later break in this context is told again.
 case "$SEEN" in *rules-check-broken*) rm -f "$MARKDIR/rules-check-broken" ;; esac
 
-DECISION="$(printf '%s' "$VERDICT" | cut -f1)"
-IDS="$(printf '%s' "$VERDICT" | cut -f2)"
+# Rule text may run over several lines; the decision and ids are on the first.
+DECISION="$(printf '%s' "$VERDICT" | head -1 | cut -f1)"
+IDS="$(printf '%s' "$VERDICT" | head -1 | cut -f2)"
 MSG="$(printf '%s' "$VERDICT" | cut -f3-)"
-[ "$DECISION" = "deny" ] || [ "$DECISION" = "remind" ] || exit 0
+case "$DECISION" in deny | remind) ;; none) exit 0 ;; *) fail_open "unreadable verdict: $VERDICT" ;; esac
 [ -n "$MSG" ] || exit 0
 
 # Mark the reminders about to be shown. A failed marker just means they show again.

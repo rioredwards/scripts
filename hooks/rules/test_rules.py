@@ -642,6 +642,18 @@ class RulesTests(unittest.TestCase):
                 result = self.run_hook("response", {"last_assistant_message": "Okay to merge?"}, AGENT_KNOBS_FILE=knobs)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_rule_text_over_two_lines_still_applies(self):
+        rules = Path(self.state) / "two-line.json"
+        for do, decision in (("deny", "deny"), ("remind", "allow")):
+            rules.write_text(json.dumps({"rules": [{"id": "two-line", "on": "tool", "do": do,
+                             "match": {"tool": "^Bash$", "input": "zebra"}, "text": "first line\nsecond line"}]}))
+            run = subprocess.run(["sh", str(ROOT / "run.sh"), "tool", "claude"], text=True, capture_output=True,
+                                 input=json.dumps({"tool_name": "Bash", "session_id": "two-" + do, "tool_input": {"command": "echo zebra"}}),
+                                 env={**os.environ, "AGENT_RULES_FILE": str(rules), "AGENT_RULES_STATE_DIR": str(Path(self.state) / "m")})
+            out = json.loads(run.stdout)["hookSpecificOutput"]
+            self.assertEqual(out["permissionDecision"], decision)
+            self.assertIn("first line\nsecond line", out.get("permissionDecisionReason") or out["additionalContext"])
+
     def test_a_broken_check_lets_the_call_through_and_says_so(self):
         """One bad pattern, a truncated file, an empty file: never blocks, never silent."""
         home = Path(self.state) / "home"
