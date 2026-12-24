@@ -37,6 +37,24 @@ class Trial(unittest.TestCase):
         state = self.home/'.local/state/spin-check-trial.json'
         data=json.loads(state.read_text()); data['expires_at']=1; state.write_text(json.dumps(data))
         self.assertIsNone(self.fire())
+    def test_off_stops_before_python_and_broken_state_is_loud(self):
+        # A python3 that always fails proves the off states never reach it.
+        bin = self.home/'bin'; bin.mkdir()
+        (bin/'python3').write_text('#!/bin/sh\nexit 9\n'); (bin/'python3').chmod(0o755)
+        path = self.home/'.local/state/spin-check-trial.json'
+        def hook():
+            env = dict(self.env, PATH=f"{bin}:{self.env['PATH']}")
+            return subprocess.run(['bash',str(SCRIPT)], input=json.dumps(self.payload), text=True, capture_output=True, env=env).returncode
+        self.assertEqual(hook(),0)
+        self.enable(); on = path.read_text()
+        self.assertEqual(hook(),9)
+        path.write_text(json.dumps(dict(json.loads(on),expires_at=1)))
+        self.assertEqual(hook(),0)
+        path.write_text(on); self.call('disable')
+        self.assertEqual(hook(),0)
+        path.write_text('{broken')
+        real = subprocess.run(['bash',str(SCRIPT)], input=json.dumps(self.payload), text=True, capture_output=True, env=self.env)
+        self.assertEqual(real.returncode,1); self.assertIn('infrastructure error',real.stderr)
     def test_checkpoint_reset_cooldown_and_receipt(self):
         self.enable()
         self.seed({'root': self.session()})

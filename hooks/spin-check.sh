@@ -4,6 +4,16 @@ set -eu
 umask 077
 INPUT='{}'
 if [ "$#" -eq 0 ]; then
+  # Off costs almost nothing: no trial, switched off, or past its end date stops here.
+  # Anything this cannot read plainly falls through, so a broken file still fails loudly below.
+  STATE="$HOME/.local/state/spin-check-trial.json"
+  [ -e "$STATE" ] || exit 0
+  HEAD=''
+  IFS= read -r -n 200 HEAD <"$STATE" || true
+  if [[ "$HEAD" =~ ^\{\"enabled\":\ (true|false),\ \"expires_at\":\ ([0-9]{1,12}), ]]; then
+    [ "${BASH_REMATCH[1]}" = true ] || exit 0
+    [ "$(date +%s)" -lt "${BASH_REMATCH[2]}" ] || exit 0
+  fi
   INPUT=$(cat)
   . "$HOME/scripts/hooks/lib/delegate.sh"
   hook_is_delegate "$INPUT" && exit 0
