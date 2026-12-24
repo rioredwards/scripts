@@ -832,6 +832,7 @@ class RulesTests(unittest.TestCase):
             with self.subTest(hit=data):
                 out = self.run_hook("tool", {"tool_name": name, "tool_input": data}).stdout
                 self.assertIn("what will happen on day 1000?", out)
+                self.assertIn("check-in date", out)
                 self.assertIn("Mac Mini", out)
                 self.assertNotIn('"deny"', out)
         quiet = [("Bash", {"command": cmd}) for cmd in (

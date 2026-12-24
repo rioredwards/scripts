@@ -300,7 +300,7 @@
         "input": "(^|\"cmd\":\"|[\\n;&|(){}`])[[:space:]]*(launchctl[[:space:]]+(load|bootstrap)|crontab[[:space:]]+(?!-l([[:space:]]|$)))"
       },
       "do": "remind",
-      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? How will Rio find out it's broken? \"It started\" doesn't count. How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
+      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? Where will Rio see that it's working, and where will he see that any part of it failed (his project manager's inbox, Rio's Day)? \"It started\" doesn't count. What's the check-in date? How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
     },
     {
       "id": "automations-on-mini-plist",
@@ -309,7 +309,7 @@
         "path": "LaunchAgents/[^[:space:]]*\\.plist$"
       },
       "do": "remind",
-      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? How will Rio find out it's broken? \"It started\" doesn't count. How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
+      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? Where will Rio see that it's working, and where will he see that any part of it failed (his project manager's inbox, Rio's Day)? \"It started\" doesn't count. What's the check-in date? How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
     },
     {
       "id": "automations-on-mini-mcp",
@@ -319,7 +319,7 @@
         "input": "\"cronExpression\"[[:space:]]*:[[:space:]]*\"|\"type\"[[:space:]]*:[[:space:]]*\"(interval|fixed_time|webhook)\""
       },
       "do": "remind",
-      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? How will Rio find out it's broken? \"It started\" doesn't count. How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
+      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? Where will Rio see that it's working, and where will he see that any part of it failed (his project manager's inbox, Rio's Day)? \"It started\" doesn't count. What's the check-in date? How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
     },
     {
       "id": "no-draft-pr",
