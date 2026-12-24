@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # link-tracker.sh: surface links from the agent's reply in the statusline.
 #
-# Fires from a Stop hook. Two sources of links, both scanned from
+# Not wired to any hook: Rio works in T3 Code, which shows no statusline.
+# Takes a Claude Stop payload on stdin. Two sources of links, both scanned from
 # `last_assistant_message` (the reply just shown to Rio):
 #   1. Bare "PR #N" mentions (no URL): resolved against this repo's GitHub
 #      remote, e.g. "PR #544" -> https://github.com/<owner>/<repo>/pull/544
