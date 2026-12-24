@@ -59,3 +59,7 @@ else
   jq -nc --arg c "${facts%$'\n'}" \
     '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$c}}'
 fi
+
+# The note is out, so seat.sh can stay quiet until Rio moves (see its header).
+seat_sent="${SEAT_STATE_DIR:-/tmp}/agent-seat-$AGENT_SESSION_ID"
+if [ -f "$seat_sent.pending" ]; then mv -f "$seat_sent.pending" "$seat_sent"; fi

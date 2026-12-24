@@ -92,9 +92,47 @@ out="$(SEAT_LOCAL_IDLE=4 "$seat" --machine)"
 check "--machine: Machine line"      "Machine: Mac Mini" "$out"
 check "--machine: Seat line"         "Seat: Mac Mini" "$out"
 
-out="$(SEAT_LOCAL_IDLE=4 "$seat" --hook)"
+out="$(SEAT_LOCAL_IDLE=4 "$seat" --hook </dev/null)"
 check "--hook: event name"           '"hookEventName":"UserPromptSubmit"' "$out"
 check "--hook: context"              '"additionalContext":"Seat: Mac Mini' "$out"
+
+# Speaks only when the seat changed since a line that arrived.
+export SEAT_STATE_DIR="$stub"
+hook() { printf '{"session_id":"%s"}' "$1" | "$seat" --hook; }
+out="$(SEAT_LOCAL_IDLE=4 hook s1)"
+check "first prompt: sent"           "Seat: Mac Mini" "$out"
+out="$(SEAT_LOCAL_IDLE=9 hook s1)"
+check "same seat: quiet"             "!Seat" "$out"
+out="$(SEAT_LOCAL_IDLE=600 SEAT_REMOTE_IDLE=900 hook s1)"
+check "moved: sent"                  "Seat: Phone" "$out"
+out="$(SEAT_LOCAL_IDLE=900 SEAT_REMOTE_IDLE=1200 hook s1)"
+check "only minutes changed: quiet"  "!Seat" "$out"
+out="$(SEAT_LOCAL_IDLE=4 hook s2)"
+check "another chat: sent"           "Seat: Mac Mini" "$out"
+ctx="$stub/ctx"; mkdir -p "$ctx/providers"
+cp "$here/agent-context/emit.sh" "$seat" "$ctx/"; cp "$here/agent-context/providers/10-machine.sh" "$ctx/providers/"
+start() { printf '{"session_id":"%s"}' "$1" | "$ctx/emit.sh" 2>/dev/null; }
+out="$(SEAT_LOCAL_IDLE=4 start s1)"
+check "chat start: always sent"      "Seat: Mac Mini" "$out"
+out="$(SEAT_LOCAL_IDLE=4 hook s1)"
+check "after chat start: quiet"      "!Seat" "$out"
+out="$(SEAT_LOCAL_IDLE=4 start s1)"
+check "after compaction: sent again" "Seat: Mac Mini" "$out"
+printf '#!/bin/sh\nexit 1\n' >"$ctx/providers/20-broken.sh"; chmod +x "$ctx/providers/20-broken.sh"
+out="$(SEAT_LOCAL_IDLE=4 start s1 || true)"
+check "broken start note: nothing"   "!Seat" "$out"
+out="$(SEAT_LOCAL_IDLE=4 hook s1)"
+check "then the next prompt sends"   "Seat: Mac Mini" "$out"
+AGENT_SESSION_ID=s3 SEAT_LOCAL_IDLE=4 "$seat" >/dev/null
+out="$(SEAT_LOCAL_IDLE=4 hook s3)"
+check "a plain look-up saves nothing" "Seat: Mac Mini" "$out"
+
+# A sleeping Mac: Tailscale's answer ends the SSH wait.
+printf '#!/bin/sh\nexec sleep 5\n' >"$stub/ssh"
+t0=$(date +%s)
+out="$(PATH="$stub:$PATH" SEAT_REMOTE_ONLINE=false SEAT_LOCAL_IDLE=600 "$seat")"
+check "asleep: phone"                "Seat: Phone (likely). MacBook Air is asleep" "$out"
+[ $(($(date +%s) - t0)) -lt 3 ] && echo "ok   asleep: no SSH wait" || { echo "FAIL asleep: waited for SSH"; fail=1; }
 
 if SEAT_HOST=raspberrypi SEAT_LOCAL_IDLE=4 "$seat" >/dev/null 2>&1; then
   echo "FAIL unknown host: should exit non-zero"; fail=1
