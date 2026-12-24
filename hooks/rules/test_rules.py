@@ -67,7 +67,7 @@ class RulesTests(unittest.TestCase):
             "test_registered_commands", "test_broken_knob_registry_keeps_ungated_rules", "test_shell_projection_errors_do_not_hide_path_denies",
             "test_pr_summaries_keep_the_length_cap_and_override", "test_pr_bodies_require_the_loc_table",
             "test_prepared_pr_body_files", "test_structured_pr_bodies", "test_pr_api_bodies",
-            "test_repeating_jobs_get_the_day_1000_question",
+            "test_no_draft_pr", "test_repeating_jobs_get_the_day_1000_question",
         }
         batch_response = self._testMethodName in ("test_asks_must_name_step_5", "test_away_bounces_every_question", "test_pr_issue_titles")
         if not delegate and not extra_env and ((kind == "tool" and self._testMethodName not in shell_checks) or batch_response):
@@ -115,6 +115,33 @@ class RulesTests(unittest.TestCase):
         else:
             return subprocess.CompletedProcess([], 0, "", "")
         return subprocess.CompletedProcess([], 0, json.dumps(output, indent=2) + "\n", "")
+
+    def test_no_draft_pr(self):
+        body = "Can you review this change?\n\n| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"
+        command = f"gh pr create --draft --body '{body}'"
+        cases = [
+            ("claude", "Bash", {"command": command}, "no-draft-pr"),
+            ("codex", "exec_command", {"command": command}, "no-draft-pr"),
+            ("codex", "exec_command", {"command": "RIO_DRAFT_OK=1 " + command}, None),
+            ("codex", "exec_command", {"command": "gh pr ready 902"}, None),
+        ]
+        for tool in ("mcp__codex_apps__github__create_pull_request",
+                     "mcp__t3_code__pull_request_create"):
+            cases.extend([
+                ("codex", tool, {"body": body, "draft": True}, "no-draft-pr-structured"),
+                ("codex", tool, {"body": body, "draft": False}, None),
+                ("codex", tool, {"body": body + 'Example: {"draft":true}'}, None),
+            ])
+        for agent, tool, args, rule in cases:
+            with self.subTest(agent=agent, tool=tool, args=args):
+                result = self.run_hook("tool", {"tool_name": tool, "tool_input": args}, agent)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                decision = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
+                if rule:
+                    self.assertEqual(decision.get("permissionDecision"), "deny")
+                    self.assertIn(f"[rule: {rule}]", decision["permissionDecisionReason"])
+                else:
+                    self.assertNotEqual(decision.get("permissionDecision"), "deny")
 
     def test_shell_projection_errors_do_not_hide_path_denies(self):
         payload = {"tool_name": "MultiEdit", "tool_input": {
@@ -378,9 +405,10 @@ class RulesTests(unittest.TestCase):
         directory = Path(self.state)
         name = "PR body.md"
         table = "_under `app/`_\n\n| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"
-        (directory / name).write_text(table + "\nFix the import.")
+        (directory / name).write_text("Can you review this change?\n\n" + table + "Fix the import.")
         (directory / "long.md").write_text(table + "word " * 201)
         (directory / "missing-table.md").write_text("Fix the import.")
+        (directory / "late-table.md").write_text("Can you review this change?\n\nFix the import.\n\n" + table)
         (directory / "limit.md").write_text(table + "word " * (200 - len(table.split())))
         for tool, key in (("Bash", "command"), ("exec_command", "cmd"), ("shell", "command")):
             cases = [
@@ -393,6 +421,7 @@ class RulesTests(unittest.TestCase):
                 ("RIO_LONG_OK=1 gh pr create --body-file long.md", None),
                 ("gh pr create --body-file missing-table.md", "pr-loc-table"),
                 ("RIO_LONG_OK=1 gh pr create --body-file missing-table.md", "pr-loc-table"),
+                ("gh pr create --body-file late-table.md", "pr-loc-table"),
                 ("gh pr create --body-file absent.md", "pr-body-file-cap"),
                 ("gh pr create --body-file -", "pr-body-file-cap"),
             ]
@@ -409,6 +438,8 @@ class RulesTests(unittest.TestCase):
 
     def test_structured_pr_bodies(self):
         table = "| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"
+        ask_then_table = "Can you review this change?\n\n" + table + "Fix."
+        wrapped_ask_then_table = "Can you review this change before\nwe merge it?\n\n" + table + "Fix."
         for create, edit in (
             ("pull_request_create", "pull_request_update"),
             ("mcp__t3_code__pull_request_create", "mcp__t3_code__pull_request_edit"),
@@ -419,6 +450,8 @@ class RulesTests(unittest.TestCase):
                 (create, {}, "pr-loc-table"),
                 (create, {"title": "| Subsystem |", "body": "Fix."}, "pr-loc-table"),
                 (create, {"body": table + "Fix."}, None),
+                (create, {"body": ask_then_table}, None),
+                (create, {"body": wrapped_ask_then_table}, "pr-loc-table"),
                 (edit, {"title": "New title"}, None),
                 (edit, {"body": ""}, "pr-loc-table"),
                 (edit, {"body": table + "RIO_LONG_OK=1 word " * 201}, "pr-body-cap"),
@@ -428,6 +461,8 @@ class RulesTests(unittest.TestCase):
                     result = self.run_hook("tool", {"tool_name": tool, "tool_input": args}, "codex")
                     if rule:
                         self.assertIn(f"[rule: {rule}]", result.stdout)
+                        if rule == "pr-loc-table":
+                            self.assertIn("one plain-English question on a single line first", result.stdout)
                     else:
                         self.assertNotIn('"permissionDecision": "deny"', result.stdout)
 
@@ -1337,7 +1372,7 @@ class RulesTests(unittest.TestCase):
                 self.assertNotIn("Raw tabs", out.stdout)
 
     def test_sheet_notes_get_reader_reminder(self):
-        """Cell note writes get the freshness reminder. Reads stay quiet."""
+        """Cell note writes get the reader guidance. Reads stay quiet."""
         cells = {"updateCells": {"rows": [{"values": [{"note": "QuickBooks CSV rows 10, 12"}]}], "fields": "note"}}
         reminded = [
             ("mcp__15d3f519-e889-4356-8b0c-87d349a3deb2__update_spreadsheet", {"spreadsheetId": "X", "requests": [cells]}),
@@ -1357,12 +1392,12 @@ class RulesTests(unittest.TestCase):
         for tool, inp in reminded:
             with self.subTest(reminded=tool):
                 out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp})
-                self.assertIn("core:present (ref/sheets-copy.md)", out.stdout)
+                self.assertIn("Read the cell notes guidance in core:present (ref/sheets-copy.md) before editing.", out.stdout)
                 self.assertNotIn('"deny"', out.stdout)
         for tool, inp in quiet:
             with self.subTest(quiet=inp):
                 out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp})
-                self.assertNotIn("Keep it short and true after the cells change", out.stdout)
+                self.assertNotIn("Read the cell notes guidance in core:present (ref/sheets-copy.md) before editing.", out.stdout)
 
     def test_system_edits_route_to_system_skill(self):
         """Edit/Write into Rio's system files get the utils:grumbo nudge; other paths do not."""
