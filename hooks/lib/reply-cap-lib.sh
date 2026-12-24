@@ -22,12 +22,34 @@ set -u
 SHORT_ASK_WORDS=8
 SHORT_ASK_CAP=80
 
-# Rio's latest prompt from a Claude or Codex transcript, newest first. Prints
+_reply_is_antigravity() {
+  printf '%s' "$1" | jq -e 'has("conversationId") or has("continuationActive") or has("terminationReason")' >/dev/null 2>&1
+}
+
+_reply_antigravity_text() {
+  _rt_path="$(printf '%s' "$1" | jq -r '.transcriptPath // .transcript_path // empty' 2>/dev/null)"
+  if [ -n "$_rt_path" ] && [ -f "$_rt_path" ]; then
+    jq -sr '[.[] | select(.source == "MODEL" and .type == "PLANNER_RESPONSE" and has("content") and .content != "")] | last | .content // empty' "$_rt_path" 2>/dev/null
+  else
+    printf '%s' "$1" | jq -r '.last_assistant_message // .prompt_response // empty' 2>/dev/null
+  fi
+}
+
+# Rio's latest prompt from a Claude, Codex, or Antigravity transcript, newest first. Prints
 # nothing when the newest prompt is wrapper text (skill/command invocations,
 # injected context), so those never count as short asks. Pass `commands` as $2
 # to get a slash command as `/name args` instead (the attention judge needs
 # what Rio asked for, and most of his asks are commands).
 reply_last_prompt() {
+  if _reply_is_antigravity "$1"; then
+    printf '%s' "$1" | jq -r '
+      (.lastUserInput // empty)
+      | gsub("<(t3_code_instructions|runtime_info|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>[\\s\\S]*?</(t3_code_instructions|runtime_info|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>"; "")
+      | gsub("</?(USER_REQUEST|user_request)>"; "")
+      | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "")
+    ' 2>/dev/null | awk '/^[[:space:]]*</{next} 1'
+    return 0
+  fi
   _t="$(printf '%s' "$1" | jq -r '.transcript_path // empty' 2>/dev/null)"
   [ -f "$_t" ] || return 0
   tail -r "$_t" 2>/dev/null | jq -rc --arg cmds "${2:-}" '
@@ -121,7 +143,7 @@ reply_will_bounce() {
   hook_is_delegate "$payload" && return 1
 
   # This session's cap, when Rio set one for it (agent-toggle --session).
-  AGENT_SESSION_ID="$(printf '%s' "$payload" | jq -r '.session_id // empty' 2>/dev/null)"
+  AGENT_SESSION_ID="$(printf '%s' "$payload" | jq -r '.session_id // .conversationId // empty' 2>/dev/null)"
   export AGENT_SESSION_ID
   cap="$(reply_cap_value)" || return 1
   REPLY_SHORT_ASK=0
@@ -134,12 +156,18 @@ reply_will_bounce() {
 
   # No cap hook registered means nobody will ask for a rewrite, so callers must
   # not skip work waiting on one that never comes.
-  grep -q 'reply-cap' "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" 2>/dev/null || return 1
-
-  # Already bounced once this turn: the cap lets it through, so does everyone.
-  [ "$(printf '%s' "$payload" | jq -r '.stop_hook_active // false')" = "true" ] && return 1
-
-  reply="$(printf '%s' "$payload" | jq -r '.last_assistant_message // empty')"
+  if _reply_is_antigravity "$payload"; then
+    grep -q 'reply-cap' "$HOME/.gemini/config/hooks.json" 2>/dev/null || return 1
+    _term="$(printf '%s' "$payload" | jq -r '.terminationReason // "NO_TOOL_CALL"' 2>/dev/null)"
+    [ "$_term" = "NO_TOOL_CALL" ] || return 1
+    [ "$(printf '%s' "$payload" | jq -r '.continuationActive // false')" = "true" ] && return 1
+    reply="$(_reply_antigravity_text "$payload")"
+  else
+    grep -q 'reply-cap' "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" 2>/dev/null || return 1
+    # Already bounced once this turn: the cap lets it through, so does everyone.
+    [ "$(printf '%s' "$payload" | jq -r '.stop_hook_active // false')" = "true" ] && return 1
+    reply="$(printf '%s' "$payload" | jq -r '.last_assistant_message // empty')"
+  fi
   [ -n "$reply" ] || return 1
 
   words="$(reply_prose_words "$reply")"
@@ -167,6 +195,13 @@ reply_rules_will_bounce() {
 
   # Not registered on Stop means nobody will ask for a rewrite, so callers must
   # not skip work waiting on one that never comes. Same guard as the cap's.
+  if _reply_is_antigravity "$payload"; then
+    grep -qE 'rules/run\.sh.*response' "$HOME/.gemini/config/hooks.json" 2>/dev/null || return 1
+    _out="$(printf '%s' "$payload" | sh "$runner" response antigravity 2>/dev/null)"
+    printf '%s' "$_out" | jq -e '.decision == "continue"' >/dev/null 2>&1
+    return $?
+  fi
+
   registered=1
   for f in "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json"; do
     jq -e '[.hooks.Stop[]?.hooks[]?.command] | any(test("rules/run\\.sh.*response"))' \

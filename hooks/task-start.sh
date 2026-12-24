@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# task-start.sh: UserPromptSubmit. Rio's task-start rules, delivered when a task starts
-# instead of from the global file, where they fade (L-0213). The agent judges whether the
-# prompt starts a task or needs information (mid-conversation too, L-0008). Delegates get their
-# task from an agent: no output here; subagent-skill-note.sh gives them the same sesh rule at spawn.
+# task-start.sh: UserPromptSubmit. Give the main agent task-start guidance once at the start of
+# a chat and once after each compaction (Rio, 2026-12-23: "It's plenty").
+# Delegates get the sesh rule from subagent-skill-note.sh at spawn.
 #
 # Fails open: no jq → exit 0 with no output.
 set -uo pipefail
@@ -44,6 +43,25 @@ TRANSCRIPT="$(printf '%s' "$INPUT" | jq -r '.transcript_path // ""' 2>/dev/null)
 if [ -f "$TRANSCRIPT" ] && head -n 1 "$TRANSCRIPT" \
   | jq -e '.payload.thread_source == "automation" or .payload.source == "exec"' >/dev/null 2>&1; then
   TASK=""
+fi
+# Use the rule runner's directory so its existing compaction reset also rearms this
+# note. The marker is a directory: mkdir claims it atomically on concurrent prompts.
+if [ -n "$TASK" ]; then
+  . "$(dirname "${BASH_SOURCE[0]}")/lib/rule-markers.sh"
+  umask 077
+  if MARKDIR="$(rule_marker_dir "$SID" main)" && mkdir -p "$MARKDIR" \
+    && [ -r "$MARKDIR" ] && [ -w "$MARKDIR" ] && [ -x "$MARKDIR" ]; then
+    MARKER="$MARKDIR/task-start-note"
+    if ! mkdir -m 700 "$MARKER" 2>/dev/null; then
+      if [ -d "$MARKER" ] && [ -r "$MARKER" ] && [ -w "$MARKER" ] && [ -x "$MARKER" ]; then
+        TASK=""
+      else
+        WARN+="task-start: reminder marker unavailable. "
+      fi
+    fi
+  else
+    WARN+="task-start: reminder marker directory unavailable. "
+  fi
 fi
 [ -n "${WARN}${MAIL_CONTEXT}${TASK}" ] || exit 0
 jq -nc --arg c "${WARN}${MAIL_CONTEXT}${TASK}" \

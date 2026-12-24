@@ -58,8 +58,8 @@ name="$(basename "$root")"
 # (those aren't captured by HEAD, so a dirty tree can't be safely cached).
 head="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo nohead)"
 dirty=""
-if ! git -C "$root" diff --quiet --ignore-submodules 2>/dev/null ||
-   ! git -C "$root" diff --cached --quiet --ignore-submodules 2>/dev/null; then
+changes="$(git -C "$root" status --porcelain --untracked-files=normal --ignore-submodules=all)"
+if [ -n "$changes" ]; then
   dirty="-dirty"
 fi
 

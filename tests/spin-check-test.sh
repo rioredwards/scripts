@@ -2,7 +2,7 @@
 set -eu
 export SPIN_TEST_SCRIPT="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)/hooks/spin-check.sh"
 python3 - <<'PY'
-import json, os, pathlib, subprocess, tempfile, time, unittest
+import json, os, pathlib, re, subprocess, tempfile, time, unittest
 SCRIPT = pathlib.Path(os.environ['SPIN_TEST_SCRIPT'])
 class Trial(unittest.TestCase):
     def setUp(self):
@@ -11,7 +11,10 @@ class Trial(unittest.TestCase):
         lib = self.home / 'scripts/hooks/lib'
         lib.mkdir(parents=True)
         (lib/'delegate.sh').symlink_to(SCRIPT.parent/'lib/delegate.sh')
-        self.env = dict(os.environ, HOME=str(self.home))
+        for name in ('agent-hooks-env.sh','agent-toggle','agent-knobs.json'):
+            (self.home/'scripts'/name).symlink_to(SCRIPT.parent.parent/name)
+        self.env = {k:v for k,v in os.environ.items() if not k.startswith(('AGENT_SPIN_CHECK','AGENT_HOOKS_'))}
+        self.env['HOME'] = str(self.home)
         self.env.pop('AGENT_DELEGATE', None)
         self.payload = dict(session_id='root', cwd=str(self.home), hook_event_name='PostToolUse')
     def tearDown(self): self.tmp.cleanup()
@@ -19,24 +22,56 @@ class Trial(unittest.TestCase):
         p = subprocess.run(['bash',str(SCRIPT),*map(str,args)], input=json.dumps(payload or self.payload), text=True, capture_output=True, env=self.env)
         self.assertEqual(p.returncode,0,p.stderr)
         return json.loads(p.stdout) if p.stdout.strip() else None
-    def enable(self): self.call('enable', int(time.time())+3600)
+    def toggle(self, *args):
+        return subprocess.run([str(self.home/'scripts/agent-toggle'),*args], text=True, capture_output=True, env=self.env, check=True).stdout.strip()
+    def shown(self):
+        return next(k['value'] for k in json.loads(self.toggle('--json')) if k['name']=='spin-check')
+    def enable(self): self.toggle('spin-check','on')
+    def backdate(self, minutes):
+        local = self.home/'.config/agent-hooks/local.sh'
+        local.write_text(re.sub(r'(SPIN_CHECK_SINCE=)\d+', lambda m: m[1]+str(int(time.time())-minutes*60), local.read_text()))
     def status(self):
         return json.loads((self.home/'.local/state/spin-check-trial.json').read_text())
     def seed(self, sessions):
         state = self.home/'.local/state/spin-check-trial.json'
-        data = json.loads(state.read_text()); data['sessions'] = sessions
-        state.write_text(json.dumps(data))
+        data = json.loads(state.read_text()) if state.exists() else dict(records=[])
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps(dict(data,sessions=sessions)))
     def session(self, count=19, touched=0):
         return dict(count=count, last_fire=0, pending=None, touched=touched)
     def fire(self):
         self.seed({'root': self.session()})
         return self.call()
-    def test_inactive_and_expired(self):
-        self.assertIsNone(self.call())
-        self.enable()
-        state = self.home/'.local/state/spin-check-trial.json'
-        data=json.loads(state.read_text()); data['expires_at']=1; state.write_text(json.dumps(data))
+    def test_toggle_is_the_switch(self):
+        self.assertEqual(self.shown() or 'off','off')
         self.assertIsNone(self.fire())
+        self.enable()
+        self.assertEqual(self.shown(),'on')
+        self.assertIsNotNone(self.fire())
+        self.toggle('spin-check','off')
+        self.assertIsNone(self.fire())
+    def test_auto_off_shows_in_the_toggle(self):
+        self.enable(); self.backdate(4319)
+        self.assertIsNotNone(self.fire())
+        self.backdate(4321)
+        self.assertIsNone(self.fire())
+        self.assertEqual(self.shown(),'off')
+        self.toggle('spin-check-ttl','0'); self.enable(); self.backdate(9999)
+        self.assertIsNotNone(self.fire())
+        self.assertEqual(self.shown(),'on')
+    def test_off_stops_before_python_and_broken_state_is_loud(self):
+        # A python3 that always fails proves off never reaches it.
+        bin = self.home/'bin'; bin.mkdir()
+        (bin/'python3').write_text('#!/bin/sh\nexit 9\n'); (bin/'python3').chmod(0o755)
+        def hook(**env):
+            return subprocess.run(['bash',str(SCRIPT)], input=json.dumps(self.payload), text=True, capture_output=True, env=dict(self.env,**env))
+        broken = dict(PATH=f"{bin}:{self.env['PATH']}")
+        self.assertEqual(hook(**broken).returncode,0)
+        self.enable()
+        self.assertEqual(hook(**broken).returncode,9)
+        self.seed({}); (self.home/'.local/state/spin-check-trial.json').write_text('{broken')
+        real = hook()
+        self.assertEqual(real.returncode,1); self.assertIn('infrastructure error',real.stderr)
     def test_checkpoint_reset_cooldown_and_receipt(self):
         self.enable()
         self.seed({'root': self.session()})
@@ -89,11 +124,10 @@ class Trial(unittest.TestCase):
         counted2 = dict(transcript_path=transcript('e.jsonl', codex('automation_heartbeat_scheduled'), codex('composer')))
         for sid, extra in (('r1',counted), ('r2',counted2)):
             self.assertIsNotNone(self.fire_with(dict(extra,session_id=sid)))
-    def test_bound_and_disable(self):
+    def test_bound(self):
         self.enable()
         self.seed({str(i): self.session(count=0, touched=i) for i in range(64)})
         self.call(payload=dict(self.payload,session_id='new'))
         self.assertLessEqual(len(self.status()['sessions']),64)
-        self.call('disable'); self.assertIsNone(self.fire())
 unittest.main()
 PY

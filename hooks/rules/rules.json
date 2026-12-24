@@ -58,6 +58,15 @@
       "text": "Rio prefers `trash` over `rm`, deletions stay recoverable. This command is allowed and will run. Use `rm` only when it is genuinely right: CI cleanup, temp/build artifacts, or a path Trash cannot handle."
     },
     {
+      "id": "gmail-work-profile-link",
+      "on": "response",
+      "match": {
+        "text": "(?i)https://mail[.]google[.]com/mail/u/rio(?:%40|@)straightawaycocktails[.]com/"
+      },
+      "do": "remind",
+      "text": "Gmail returns 404 for this account path. Use https://mail.google.com/mail/u/0/ in Rio’s Work Chrome profile and preserve the thread or search fragment. Verify the target in work Gmail."
+    },
+    {
       "id": "no-fallbacks",
       "on": "response",
       "match": {
@@ -185,10 +194,24 @@
       "id": "global-rules-placement",
       "on": "tool",
       "match": {
-        "path": "^/(Users|home)/[^/[:space:]]+/(\\.dotfiles/)?\\.(agents/AGENTS|claude/CLAUDE|codex/AGENTS)\\.md$"
+        "tool": "^(Write|Edit|MultiEdit|NotebookEdit)$|(^|[._])apply_patch$",
+        "path": "^/(Users|home)/[^/[:space:]]+/(\\.dotfiles/)?\\.(agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md$|(^|/)GLOBAL-AGENTS\\.md$",
+        "content": "\\S"
       },
-      "do": "remind",
-      "text": "Global rules file: read utils:grumbo's placement guide at ~/dev/agent-skills/plugins/utils/skills/grumbo/ref/implementation-routes.md before putting a rule here."
+      "unless": "^(?![\\s\\S]*\"new_string\":\"[^\"])[\\s\\S]*\"new_string\":\"\"",
+      "do": "deny",
+      "text": "BLOCKED: the global rules file loads into every session, so a line belongs here only when Rio's own words ask for a global rule. A remark, a correction or \"for future reference\" is not that: wanting something remembered does not make it global. First decide whether anything needs to change at all, then use the narrowest home that fits: ~/dev/agent-skills/plugins/utils/skills/grumbo/ref/implementation-routes.md, \"Decide whether to change anything\". Do not ask Rio just to get past this. If he did ask for it, or this only shortens, corrects or moves out existing text, write it from the shell with `RIO_GLOBAL_RULE_OK=1 ` before the writing command, and quote his words and their session in the commit message. To only delete, use the edit tool with an empty new_string, or a patch with no added lines. This is an automated gate, not a denial from Rio."
+    },
+    {
+      "id": "global-rules-placement-shell",
+      "on": "tool",
+      "match": {
+        "tool": "^(Bash|Monitor|exec_command|shell)$",
+        "input": "(?:>{1,2}\\|?\\s*[\"\\x27]?(?:(?:(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)/(?:\\.dotfiles/)?|(?<![\\w.-])\\.dotfiles/)\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|(?:[^\\s\"\\x27<>|;&]*/)?GLOBAL-AGENTS\\.md)|\\btee\\s+(?:-[\\w-]+\\s+)*[\"\\x27]?(?:(?:(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)/(?:\\.dotfiles/)?|(?<![\\w.-])\\.dotfiles/)\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|(?:[^\\s\"\\x27<>|;&]*/)?GLOBAL-AGENTS\\.md)|\\b(?:sed|gsed|perl)\\s(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^\\n;&|\\x27\"])*?(?<=\\s)-(?:[0-9a-zA-Z]*i|-in-place)(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^\\n;&|\\x27\"])*?(?<=[\\s\"\\x27])(?:(?:(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)/(?:\\.dotfiles/)?|(?<![\\w.-])\\.dotfiles/)\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|(?:[^\\s\"\\x27<>|;&]*/)?GLOBAL-AGENTS\\.md)|\\b(?:cp|mv|rsync|ditto|install|ln)\\s(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^\\n;&|\\x27\"])*?\\s[\"\\x27]?(?:(?:(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)/(?:\\.dotfiles/)?|(?<![\\w.-])\\.dotfiles/)\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|(?:[^\\s\"\\x27<>|;&]*/)?GLOBAL-AGENTS\\.md)[\"\\x27]?(?=\\s*(?:$|[\\n;&|)\\x27\"#]|\\d?>))|[\"\\x27](?:(?:(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)/(?:\\.dotfiles/)?|(?<![\\w.-])\\.dotfiles/)\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|(?:[^\\s\"\\x27<>|;&]*/)?GLOBAL-AGENTS\\.md)[\"\\x27][\\s\\S]*(?:write_text\\(|writeFile(?:Sync)?\\(|open\\([^)\\n]*,\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa])|open\\([^)\\n]*[\"\\x27](?:(?:(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)/(?:\\.dotfiles/)?|(?<![\\w.-])\\.dotfiles/)\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|(?:[^\\s\"\\x27<>|;&]*/)?GLOBAL-AGENTS\\.md)[\"\\x27][^)\\n]{0,20},\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa]|(?:^|[\\s;&])\\w+=[\"\\x27]?(?:(?:(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)/(?:\\.dotfiles/)?|(?<![\\w.-])\\.dotfiles/)\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|(?:[^\\s\"\\x27<>|;&]*/)?GLOBAL-AGENTS\\.md)[\\s\\S]*(?:>{1,2}\\s*\"?\\$|(?:write_text\\(|writeFile(?:Sync)?\\(|open\\([^)\\n]*,\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa])))|\\bcd\\s+[\"\\x27]?(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)(?:/\\.dotfiles)?/?[\"\\x27]?\\s*(?:&&|;|\\n)[\\s\\S]*(?:>{1,2}\\|?\\s*[\"\\x27]?(?:\\./)?\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|\\btee\\s+(?:-[\\w-]+\\s+)*[\"\\x27]?(?:\\./)?\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|\\b(?:sed|gsed|perl)\\s(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^\\n;&|\\x27\"])*?(?<=\\s)-(?:[0-9a-zA-Z]*i|-in-place)(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^\\n;&|\\x27\"])*?(?<=[\\s\"\\x27])(?:\\./)?\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|\\b(?:cp|mv|rsync|ditto|install|ln)\\s(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^\\n;&|\\x27\"])*?\\s[\"\\x27]?(?:\\./)?\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md[\"\\x27]?(?=\\s*(?:$|[\\n;&|)\\x27\"#]|\\d?>))|[\"\\x27](?:\\./)?\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md[\"\\x27][\\s\\S]*(?:write_text\\(|writeFile(?:Sync)?\\(|open\\([^)\\n]*,\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa])|open\\([^)\\n]*[\"\\x27](?:\\./)?\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md[\"\\x27][^)\\n]{0,20},\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa]|(?:^|[\\s;&])\\w+=[\"\\x27]?(?:\\./)?\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md[\\s\\S]*(?:>{1,2}\\s*\"?\\$|(?:write_text\\(|writeFile(?:Sync)?\\(|open\\([^)\\n]*,\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa])))|\\bcd\\s+[\"\\x27]?(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)/(?:\\.dotfiles/)?\\.(?:agents|codex|claude)/?[\"\\x27]?\\s*(?:&&|;|\\n)[\\s\\S]*(?:>{1,2}\\|?\\s*[\"\\x27]?(?:\\./)?(?:AGENTS|CLAUDE)\\.md|\\btee\\s+(?:-[\\w-]+\\s+)*[\"\\x27]?(?:\\./)?(?:AGENTS|CLAUDE)\\.md|\\b(?:sed|gsed|perl)\\s(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^\\n;&|\\x27\"])*?(?<=\\s)-(?:[0-9a-zA-Z]*i|-in-place)(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^\\n;&|\\x27\"])*?(?<=[\\s\"\\x27])(?:\\./)?(?:AGENTS|CLAUDE)\\.md|\\b(?:cp|mv|rsync|ditto|install|ln)\\s(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^\\n;&|\\x27\"])*?\\s[\"\\x27]?(?:\\./)?(?:AGENTS|CLAUDE)\\.md[\"\\x27]?(?=\\s*(?:$|[\\n;&|)\\x27\"#]|\\d?>))|[\"\\x27](?:\\./)?(?:AGENTS|CLAUDE)\\.md[\"\\x27][\\s\\S]*(?:write_text\\(|writeFile(?:Sync)?\\(|open\\([^)\\n]*,\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa])|open\\([^)\\n]*[\"\\x27](?:\\./)?(?:AGENTS|CLAUDE)\\.md[\"\\x27][^)\\n]{0,20},\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa]|(?:^|[\\s;&])\\w+=[\"\\x27]?(?:\\./)?(?:AGENTS|CLAUDE)\\.md[\\s\\S]*(?:>{1,2}\\s*\"?\\$|(?:write_text\\(|writeFile(?:Sync)?\\(|open\\([^)\\n]*,\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa])))|home\\(\\)\\s*/\\s*[\"\\x27](?:\\.dotfiles/)?\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md[\"\\x27][\\s\\S]*(?:write_text\\(|writeFile(?:Sync)?\\(|open\\([^)\\n]*,\\s*(?:mode\\s*=\\s*)?[\"\\x27][wa])|\\*\\*\\* (?:Add|Update) File: (?:(?:(?:~|\"?\\$HOME\"?|\"?\\$\\{HOME\\}\"?|/(?:Users|home)/[^/\\s]+)/(?:\\.dotfiles/)?|(?<![\\w.-])\\.dotfiles/)\\.(?:agents/AGENTS|claude/CLAUDE|codex/AGENTS|config/opencode/AGENTS)\\.md|(?:[^\\s\"\\x27<>|;&]*/)?GLOBAL-AGENTS\\.md)[^\\n]*\\n(?:(?!\\*\\*\\* )[^\\n]*\\n)*?\\+"
+      },
+      "unless": "(?:^|[\\n;&|(\\x27\\\"])\\s*RIO_GLOBAL_RULE_OK=1 |\\A\\s*(?:cd\\s+\\S+\\s*&&\\s*)?(?:git\\s+commit|gh|rg|grep)\\s(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^;&|<>\\x27\"\\n])*\\z",
+      "do": "deny",
+      "text": "BLOCKED: the global rules file loads into every session, so a line belongs here only when Rio's own words ask for a global rule. A remark, a correction or \"for future reference\" is not that: wanting something remembered does not make it global. First decide whether anything needs to change at all, then use the narrowest home that fits: ~/dev/agent-skills/plugins/utils/skills/grumbo/ref/implementation-routes.md, \"Decide whether to change anything\". Do not ask Rio just to get past this. If he did ask for it, or this only shortens, corrects or moves out existing text, write it from the shell with `RIO_GLOBAL_RULE_OK=1 ` before the writing command, and quote his words and their session in the commit message. To only delete, use the edit tool with an empty new_string, or a patch with no added lines. Only writing other text that names the file? Use the file tools. This is an automated gate, not a denial from Rio."
     },
     {
       "id": "trial-needs-review-date",
@@ -208,7 +231,7 @@
         "path": "(?:^|/)(?:(?:(?:AGENTS|CLAUDE|SKILL|GEMINI|HARD_RULES|GOALS|GARDEN|PLAYBOOK|DOC_STYLE)(?:\\.local)?\\.md|\\.cursorrules)$|(?:\\.agents|\\.claude|\\.codex|\\.cursor)/(?:agents|commands|rules|prompts)/.+\\.mdc?$|skills/.+/refs?/.+\\.md$|skills/.+/references/.+\\.md$|agent-skills/automations/[^/]+\\.md$|\\.claude/projects/[^/]+/memory/[^/]+\\.md$|\\.codex/automations/[^/]+/(?:automation\\.toml|memory\\.md)$)"
       },
       "do": "remind",
-      "text": "Agent instruction file: every line must earn its keep. The next reader has no history. When something changes, delete what is obsolete instead of adding a rule against it. Write rules at the general level, not around today's case."
+      "text": "Agent instruction file: every line must earn its keep. The next reader has no history. When something changes, delete what is obsolete instead of adding a rule against it. First check that anything needs to change: a remark or a one-off fixes the work, not the rules. Then scope the rule to the cases that need it, in the narrowest file that reaches them."
     },
     {
       "id": "no-editing-plugin-snapshots",
@@ -277,7 +300,7 @@
         "input": "(^|\"cmd\":\"|[\\n;&|(){}`])[[:space:]]*(launchctl[[:space:]]+(load|bootstrap)|crontab[[:space:]]+(?!-l([[:space:]]|$)))"
       },
       "do": "remind",
-      "text": "Rio's automations (launchd, cron, scheduled tasks) run on the Mac Mini, and desktop scheduled tasks land in the app hosting this session. Check the `Machine:` line in your context first; on the MacBook, install it on the Mini over `ssh mini` instead. Nudge, not a block."
+      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? Where will Rio see that it's working, and where will he see that any part of it failed (his project manager's inbox, Rio's Day)? \"It started\" doesn't count. What's the check-in date? How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
     },
     {
       "id": "automations-on-mini-plist",
@@ -286,17 +309,17 @@
         "path": "LaunchAgents/[^[:space:]]*\\.plist$"
       },
       "do": "remind",
-      "text": "Rio's automations (launchd, cron, scheduled tasks) run on the Mac Mini, and desktop scheduled tasks land in the app hosting this session. Check the `Machine:` line in your context first; on the MacBook, install it on the Mini over `ssh mini` instead. Nudge, not a block."
+      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? Where will Rio see that it's working, and where will he see that any part of it failed (his project manager's inbox, Rio's Day)? \"It started\" doesn't count. What's the check-in date? How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
     },
     {
       "id": "automations-on-mini-mcp",
       "on": "tool",
       "match": {
-        "tool": "^mcp__scheduled-tasks__create_scheduled_task$",
-        "input": "."
+        "tool": "^mcp__(scheduled-tasks__create_scheduled_task|t3[-_]code__schedule_task)$",
+        "input": "\"cronExpression\"[[:space:]]*:[[:space:]]*\"|\"type\"[[:space:]]*:[[:space:]]*\"(interval|fixed_time|webhook)\""
       },
       "do": "remind",
-      "text": "Rio's automations (launchd, cron, scheduled tasks) run on the Mac Mini, and desktop scheduled tasks land in the app hosting this session. Check the `Machine:` line in your context first; on the MacBook, install it on the Mini over `ssh mini` instead. Temporary task (one night, one trial)? A repeating schedule has no end date and no unattended run can switch a task off (the app wants a person), so it outlives its job, as three one-night babysitters did after Nov 27. Prefer a loop inside a session (`/loop`), which ends with that session, or a one-time `fireAt` task, which switches itself off. If it must repeat, give its prompt a cutoff so late runs do nothing, and set Rio a reminder dated for its end (`utils:route`). Nudge, not a block."
+      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? Where will Rio see that it's working, and where will he see that any part of it failed (his project manager's inbox, Rio's Day)? \"It started\" doesn't count. What's the check-in date? How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
     },
     {
       "id": "no-draft-pr",

@@ -1,9 +1,25 @@
 #!/bin/bash
-# A three-day, advisory trial. Context gathering and review stay with native agents.
+# Advisory direction check, switched by `agent-toggle spin-check`. Context gathering and review stay with native agents.
 set -eu
 umask 077
 INPUT='{}'
 if [ "$#" -eq 0 ]; then
+  # Off exits before reading the input or starting Python.
+  . "$HOME/scripts/agent-hooks-env.sh"
+  case "${AGENT_SPIN_CHECK:-off}" in on|1|true|yes) ;; *) exit 0 ;; esac
+  # Self-expiring like the audio and webview toggles, so `agent-toggle` always shows the real state.
+  TTL="${AGENT_SPIN_CHECK_TTL_MIN:-4320}"
+  case "$TTL" in *[!0-9]*) TTL=4320 ;; esac
+  SINCE="${AGENT_SPIN_CHECK_SINCE:-}"
+  case "$SINCE" in *[!0-9]*) SINCE='' ;; esac
+  if [ "$TTL" -ne 0 ]; then
+    if [ -z "$SINCE" ]; then
+      "$HOME/scripts/agent-toggle" spin-check on >/dev/null
+    elif [ "$(( $(date +%s) - SINCE ))" -ge "$(( TTL * 60 ))" ]; then
+      "$HOME/scripts/agent-toggle" spin-check off >/dev/null
+      exit 0
+    fi
+  fi
   INPUT=$(cat)
   . "$HOME/scripts/hooks/lib/delegate.sh"
   hook_is_delegate "$INPUT" && exit 0
@@ -58,13 +74,11 @@ def is_automated(payload):
                 continue
             return content.startswith('<scheduled-task')
     return False
-if not args and not path.exists():
-    sys.exit(0)
 root.mkdir(parents=True, exist_ok=True)
 with (root/'spin-check-trial.lock').open('a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     try:
-        state = json.loads(path.read_text()) if path.exists() else dict(enabled=False, expires_at=0, sessions={}, records=[])
+        state = json.loads(path.read_text()) if path.exists() else dict(sessions={}, records=[])
         if not isinstance(state.get('sessions'),dict) or not isinstance(state.get('records'),list):
             raise ValueError('invalid state structure')
         command = args[0] if args else 'hook'
@@ -72,15 +86,8 @@ with (root/'spin-check-trial.lock').open('a') as lock:
         def record(kind, sid, fire=None, note=''):
             state['records'].append(dict(at=now, kind=kind, session=sid, fire=fire, note=note[:1000]))
             state['records'] = state['records'][-120:]
-        if command == 'enable':
-            expiry = int(args[1])
-            if not now < expiry <= now + 3*86400:
-                raise ValueError('expiry must be within the next three days')
-            state.update(enabled=True, expires_at=expiry)
-        elif command == 'disable':
-            state['enabled'] = False
-        elif command == 'status':
-            output = dict(state, active=bool(state['enabled'] and now < state['expires_at']))
+        if command == 'status':
+            output = state
         elif command == 'result':
             sid, fire, outcome, note = args[1:]
             if outcome not in ('pass','corrected','disagreed','context-gap'):
@@ -95,7 +102,7 @@ with (root/'spin-check-trial.lock').open('a') as lock:
                 payload = json.load(os.fdopen(3))
             except (ValueError, OSError):
                 sys.exit(0)
-            if not isinstance(payload,dict) or not state['enabled'] or now >= state['expires_at']:
+            if not isinstance(payload,dict):
                 sys.exit(0)
             sid = payload.get('session_id')
             event = payload.get('hook_event_name')
@@ -135,7 +142,7 @@ with (root/'spin-check-trial.lock').open('a') as lock:
                     record('evicted-unacknowledged',old,state['sessions'][old]['pending'])
                 del state['sessions'][old]
         else:
-            raise ValueError('usage: enable EPOCH | disable | status | result SESSION CHECKPOINT OUTCOME NOTE')
+            raise ValueError('usage: status | result SESSION CHECKPOINT OUTCOME NOTE')
         if command != 'status':
             temp = path.with_suffix('.tmp')
             with temp.open('w') as handle:

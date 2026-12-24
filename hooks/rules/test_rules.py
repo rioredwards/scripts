@@ -67,7 +67,7 @@ class RulesTests(unittest.TestCase):
             "test_registered_commands", "test_broken_knob_registry_keeps_ungated_rules", "test_shell_projection_errors_do_not_hide_path_denies",
             "test_pr_summaries_keep_the_length_cap_and_override", "test_pr_bodies_require_the_loc_table",
             "test_prepared_pr_body_files", "test_structured_pr_bodies", "test_pr_api_bodies",
-            "test_no_draft_pr",
+            "test_no_draft_pr", "test_repeating_jobs_get_the_day_1000_question",
         }
         batch_response = self._testMethodName in ("test_asks_must_name_step_5", "test_away_bounces_every_question", "test_pr_issue_titles")
         if not delegate and not extra_env and ((kind == "tool" and self._testMethodName not in shell_checks) or batch_response):
@@ -344,6 +344,23 @@ class RulesTests(unittest.TestCase):
             result = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: 'gh pr edit 1 --body "$(pr-loc) Fix the import. Local checks pass."'}}, agent)
             self.assertNotIn('"permissionDecision": "deny"', result.stdout)
 
+    def test_pr_parser_returns_promptly_for_directory_change_with_semicolon(self):
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {
+                "command": "cd /tmp/straightaway-project-for-parser-test; gh pr list",
+            },
+        }
+        result = subprocess.run(
+            ["python3", str(ROOT / "pr-body.py")],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=2,
+        )
+        self.assertIsNone(json.loads(result.stdout))
+
     def test_pr_bodies_require_the_loc_table(self):
         denied = [
             "gh pr create --title t --body 'Fix the import.'",
@@ -531,6 +548,20 @@ class RulesTests(unittest.TestCase):
                             self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
         payload = {"tool_name": "mcp__node_repl__js", "tool_input": {"code": "await electron.launch({})"}}
         self.assertIn("visible-tests-need-consent", self.run_hook("tool", payload).stdout)
+
+    def test_gmail_work_profile_link(self):
+        for agent in ("claude", "codex"):
+            for account, fragment, expected in (
+                ("rio%40straightawaycocktails.com", "all/1a238bc69de98f2d", 2),
+                ("rio@straightawaycocktails.com", "search/from%3Ateam", 2),
+                ("0", "all/1a238bc69de98f2d", 0),
+                ("0", "search/rfc822msgid%3Ario%40straightawaycocktails.com", 0),
+                ("1", "inbox/123", 0),
+            ):
+                with self.subTest(agent=agent, account=account, fragment=fragment):
+                    link = f"https://mail.google.com/mail/u/{account}/#{fragment}"
+                    result = self.run_hook("response", {"last_assistant_message": f"[Mail]({link})"}, agent)
+                    self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_em_dash_replies_pass(self):
         """Em dashes only matter in files; replies are never bounced for them."""
@@ -821,20 +852,35 @@ class RulesTests(unittest.TestCase):
             with self.subTest(allowed=data):
                 self.assertNotIn("merge a PR", self.run_hook("tool", {"tool_name": name, "tool_input": data}).stdout)
 
-    def test_automations_get_the_mini_reminder(self):
+    def test_repeating_jobs_get_the_day_1000_question(self):
+        t3 = "mcp__t3-code__schedule_task"
         hits = [
             ("Bash", {"command": "launchctl bootstrap gui/501 ~/Library/LaunchAgents/x.plist"}),
             ("exec_command", {"cmd": "crontab -l > c; crontab c"}),
             ("Write", {"file_path": "/Users/x/Library/LaunchAgents/com.rio.job.plist", "content": "x"}),
-            ("mcp__scheduled-tasks__create_scheduled_task", {"name": "daily"}),
+            ("mcp__scheduled-tasks__create_scheduled_task", {"taskId": "daily", "cronExpression": "0 6 * * *"}),
+            (t3, {"title": "x", "enabled": False, "schedule": {"type": "fixed_time", "timeOfDay": "03:30"}}),
+            (t3, {"title": "x", "schedule": {"type": "interval", "everyMs": 60000}}),
+            ("mcp__t3_code__schedule_task", {"title": "x", "schedule": {"type": "webhook"}}),
         ]
         for name, data in hits:
             with self.subTest(hit=data):
-                self.assertIn("Mac Mini", self.run_hook("tool", {"tool_name": name, "tool_input": data}).stdout)
-        for cmd in ("launchctl list", "cat ~/Library/LaunchAgents/x.plist", "grep -n crontab notes.md"):
-            with self.subTest(quiet=cmd):
-                self.assertNotIn("Mac Mini", self.run_hook("tool", {"tool_name": "Bash", "tool_input": {"command": cmd}}).stdout)
-        self.assertNotIn("Mac Mini", self.run_hook("tool", {"tool_name": "Write", "tool_input": {"file_path": "/x/notes.md", "content": "crontab -e"}}).stdout)
+                out = self.run_hook("tool", {"tool_name": name, "tool_input": data}).stdout
+                self.assertIn("what will happen on day 1000?", out)
+                self.assertIn("check-in date", out)
+                self.assertIn("Mac Mini", out)
+                self.assertNotIn('"deny"', out)
+        quiet = [("Bash", {"command": cmd}) for cmd in (
+            "launchctl list", "cat ~/Library/LaunchAgents/x.plist", "grep -n crontab notes.md")] + [
+            ("Write", {"file_path": "/x/notes.md", "content": "crontab -e"}),
+            ("mcp__scheduled-tasks__create_scheduled_task", {"taskId": "x", "fireAt": "2026-10-21T09:00:00-07:00"}),
+            (t3, {"title": "x", "schedule": {"type": "once", "runAt": "2026-12-30T10:00:00-08:00"}}),
+            (t3, {"scheduledTaskId": "x", "enabled": False}),
+            (t3, {"scheduledTaskId": "x", "prompt": 'Use "type": "interval" jobs.'}),
+        ]
+        for name, data in quiet:
+            with self.subTest(quiet=data):
+                self.assertNotIn("day 1000", self.run_hook("tool", {"tool_name": name, "tool_input": data}).stdout)
 
     def test_trial_text_in_agent_files_needs_a_review_date(self):
         """A trial/temporary line added to an agent file without `review: DATE` gets a reminder; with a date, or elsewhere, it stays quiet."""
@@ -843,7 +889,7 @@ class RulesTests(unittest.TestCase):
             return ("Edit", {"file_path": path, "old_string": "a", "new_string": new})
         reminded = [
             edit(home + "/dev/agent-skills/DESIGN.md", "Current routing experiment: explicit only."),
-            edit(home + "/.dotfiles/.agents/AGENTS.md", "Use X for now."),
+            edit(home + "/.dotfiles/.claude/skills/x/SKILL.md", "Use X for now."),
             edit(home + "/dev/p/AGENTS.md", "A pilot of the new flow."),
             edit(home + "/dev/p/plugins/u/skills/s/SKILL.md", "Temporary shortcut: skip the check."),
             edit(home + "/dev/p/README.md", "Trial: run it for a bit."),
@@ -1357,7 +1403,7 @@ class RulesTests(unittest.TestCase):
         """Edit/Write into Rio's system files get the utils:grumbo nudge; other paths do not."""
         hit = [
             ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"}),
-            ("Write", {"file_path": "/Users/x/.dotfiles/.agents/AGENTS.md", "content": "hi"}),
+            ("Write", {"file_path": "/Users/x/.dotfiles/.claude/agents/x.md", "content": "hi"}),
             ("Edit", {"file_path": "/Users/x/scripts/hooks/rules/rules.json", "old_string": "a", "new_string": "b"}),
             ("Edit", {"file_path": "/Users/x/.dotfiles/MACHINE_SETUP.md", "old_string": "a", "new_string": "b"}),
         ]
@@ -1516,10 +1562,10 @@ class RulesTests(unittest.TestCase):
         for agent in ("claude", "codex"):
             for name, data in hits:
                 with self.subTest(agent=agent, hit=data):
-                    self.assertIn("Global rules file", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
+                    self.assertIn("the global rules file loads", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
             for name, data in misses:
                 with self.subTest(agent=agent, miss=data):
-                    self.assertNotIn("Global rules file", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
+                    self.assertNotIn("the global rules file loads", self.run_hook("tool", {"tool_name": name, "tool_input": data}, agent).stdout)
 
     def test_global_rules_placement_resolves_relative_paths_from_cwd(self):
         home = self.HOME_X
@@ -1536,6 +1582,83 @@ class RulesTests(unittest.TestCase):
                     with self.subTest(agent=agent, cwd=cwd, path=path, shape=data):
                         out = self.run_hook("tool", {"cwd": cwd, "tool_name": name, "tool_input": data}, agent).stdout
                         self.assertEqual("global-rules-placement" in out, global_file)
+
+    def test_global_rules_placement_blocks_additions_only(self):
+        home = self.HOME_X
+        target = home + "/.dotfiles/.agents/AGENTS.md"
+        for path in (target, home + "/.codex/AGENTS.md", home + "/dev/agent-skills/GLOBAL-AGENTS.md"):
+            for name, data in self.all_shapes(path, "+- Vercel variables: plain config is type Config."):
+                for _ in range(2):  # a block, so it holds on the second try too
+                    with self.subTest(path=path, tool=name):
+                        out = self.call(name, data)
+                        self.assertIn('"deny"', out)
+                        self.assertIn("RIO_GLOBAL_RULE_OK=1", out)
+        multi = {"file_path": target, "edits": [{"old_string": "a", "new_string": ""}, {"old_string": "b", "new_string": "c"}]}
+        self.assertIn('"deny"', self.call("MultiEdit", multi))
+        # Deleting text is always fine.
+        multi["edits"][1]["new_string"] = ""
+        gone = "*** Begin Patch\n*** Update File: " + target + "\n@@\n keep\n-old rule\n*** End Patch"
+        for name, data in (("Edit", {"file_path": target, "old_string": "a", "new_string": ""}), ("MultiEdit", multi),
+                           ("apply_patch", {"command": gone}), ("apply_patch", gone)):
+            with self.subTest(deletes=name):
+                self.assertNotIn('"deny"', self.call(name, data, session=""))
+        for quiet in (home + "/dev/app/.claude/CLAUDE.md", home + "/dev/app/AGENTS.md", home + "/dev/agent-skills/AGENTS.md"):
+            for name, data in self.all_shapes(quiet, "+- x"):
+                with self.subTest(quiet=quiet, tool=name):
+                    self.assertNotIn('"deny"', self.call(name, data, session=""))
+
+    def test_global_rules_placement_covers_shell_writes(self):
+        python_edit = ("cd ~/.dotfiles && python3 - <<'E'\nimport pathlib\np=pathlib.Path('.agents/AGENTS.md'); s=p.read_text()\n"
+                       "p.write_text(s.replace('a','b'))\nE")
+        blocked = [
+            python_edit,
+            "echo '- x' >> ~/.agents/AGENTS.md",
+            'cat > "$HOME/.claude/CLAUDE.md" <<E\nx\nE',
+            "printf x | tee -a " + self.HOME_X + "/.codex/AGENTS.md",
+            "sed -i '' 's/a/b; c/' ~/.dotfiles/.agents/AGENTS.md",
+            "perl -0pi -e 's/a/b/' ~/.agents/AGENTS.md",
+            "cp /tmp/new.md ~/.dotfiles/.agents/AGENTS.md",
+            "cd ~/dev/agent-skills && echo x >> GLOBAL-AGENTS.md",
+            "cd ~/.dotfiles; echo x >> .agents/AGENTS.md",
+            "python3 -c \"open('" + self.HOME_X + "/.agents/AGENTS.md','a').write('x')\"",
+            "ssh macbook 'echo x >> ~/.agents/AGENTS.md'",
+            "echo RIO_GLOBAL_RULE_OK=1; echo x >> ~/.agents/AGENTS.md",
+            "cd ~/.agents && echo x >> AGENTS.md",
+            "cd ~/.claude && echo x >> CLAUDE.md",
+            "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: ~/.agents/AGENTS.md\n@@\n+- x\n*** End Patch\nEOF",
+            'F=~/.agents/AGENTS.md; echo x >> "$F"',
+            "python3 - <<'E'\np=Path.home()/'.agents/AGENTS.md'\np.write_text('x')\nE",
+            "cd ~/.dotfiles && python3 - <<'E'\np='.agents/AGENTS.md'\nopen(p,'w').write('x')\nE",
+            "echo x | tee --append ~/.agents/AGENTS.md",
+            "sed --in-place 's/a/b/' ~/.agents/AGENTS.md",
+            "cp /tmp/new.md ~/.agents/AGENTS.md 2>/dev/null",
+            'echo x >> "$HOME"/.agents/AGENTS.md',
+            "echo x >| ~/.agents/AGENTS.md",
+        ]
+        allowed = [
+            "RIO_GLOBAL_RULE_OK=1 " + blocked[1],
+            python_edit.replace("&& python3", "&& RIO_GLOBAL_RULE_OK=1 python3"),
+            "cat ~/.agents/AGENTS.md",
+            "grep -n Vercel ~/.agents/AGENTS.md > /tmp/out",
+            "wc -w ~/.agents/AGENTS.md 2>/dev/null; echo x > /tmp/y",
+            "cp ~/.agents/AGENTS.md /tmp/backup.md",
+            "sed -n 1,20p ~/.agents/AGENTS.md",
+            "cd ~/.dotfiles && git commit -m 'trim' .agents/AGENTS.md && git push",
+            "cat > /tmp/report.md <<E\nThe rule in `~/.agents/AGENTS.md` was removed.\nE",
+            "cd ~/dev/app && echo x >> .claude/CLAUDE.md",
+            "echo x >> ~/dev/app/AGENTS.md",
+            "python3 -c \"import sys; t=open('/Users/x/.agents/AGENTS.md').read(); sys.stdout.write(t)\"",
+            'git commit -m "Block writes like echo x >> ~/.agents/AGENTS.md"',
+            "gh issue create --title t --body 'agents ran cp new.md ~/.agents/AGENTS.md'",
+            "rg -n '>> ~/.agents/AGENTS.md' ~/scripts",
+            "git -C ~/.dotfiles checkout HEAD~1 -- .agents/AGENTS.md",
+        ]
+        for agent, tool, key in (("claude", "Bash", "command"), ("codex", "exec_command", "cmd")):
+            for commands, denied in ((blocked, True), (allowed, False)):
+                for command in commands:
+                    with self.subTest(agent=agent, command=command):
+                        out = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: command}}, agent).stdout
+                        self.assertEqual("the global rules file loads" in out, denied)
 
     # --- once per context, match.path, instruction files (hook engine tracer) ---
 
@@ -1662,7 +1785,7 @@ class RulesTests(unittest.TestCase):
         ("run it once the way he would", "/Users/x/scripts/foo", "/Users/x/dev/app/src/a.ts", "+x"),
         ("hardcoded home path", "/Users/x/dev/app/a.ts", None, "+path = '/Users/rioredwards/x'"),
         ("hand-drawn SVG", "/Users/x/dev/app/logo.html", None, "+<svg viewBox='0 0 1 1'></svg>"),
-        ("Global rules file", "/Users/x/.dotfiles/.agents/AGENTS.md", "/Users/x/dev/app/AGENTS.md", "+- x"),
+        ("the global rules file loads", "/Users/x/.dotfiles/.agents/AGENTS.md", "/Users/x/dev/app/AGENTS.md", "+- x"),
         ("Mac Mini", "/Users/x/Library/LaunchAgents/com.rio.job.plist", "/Users/x/dev/notes.md", "+x"),
         ("review: YYYY-MM-DD", "/Users/x/dev/app/CLAUDE.md", "/Users/x/dev/app/notes.txt", "+a trial for now"),
     )

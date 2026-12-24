@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """system-health: the daily machine check, run by launchd. No model call, no agent.
 
-Planned in agent-skills issue 124 (a daily script that tells Rio about low disk, heavy processes, old
-sessions and costly frequent jobs). This is its skeleton plus its first check; later checks are added
-to CHECKS below, one function each. Each check returns the one plain line it wants Rio to see, or None
-when there is nothing to say (silent when healthy). A check that cannot run raises, and the run exits 1
-after the other checks have still run (fail loud, no fallbacks; tool-check watches the exit code).
+Each check returns a source and status line, or None when there is nothing to report.
+A line with no source goes only to the health log. If a check raises, the other checks
+still run and the job exits 1.
 
 Checks:
+  disk-space      free space on the macOS Data volume, recorded in the bounded health log.
+
   overdue-review  notes with a past or due `review: YYYY-MM-DD` in agent files, found by the grumbo
                   script overdue-review.sh (searches hidden and git-ignored files, skips worktree
                   copies). Trials and temporary text carry a review date so they cannot become
                   permanent unnoticed; this is the daily look. When N > 0 it writes one PM inbox line:
                   "<N> notes past their review date: <first 3 file:line>". Facts only; Rio decides.
+
+  vocabulary-size Rio's shared vocabulary (~/.agents/VOCABULARY.md) over VOCAB_LIMIT characters. Every new
+                  chat gets the whole list, so past the limit it needs terms cut or merged. The limit is Rio's.
 
   hook-noise      weekly (not daily: it skips itself unless 7 days passed since its last run, state file
                   ~/.local/state/system-health/hook-noise.last, advanced only after a successful run).
@@ -40,7 +43,7 @@ Usage:
 Files: log ~/Library/Logs/system-health/system-health.log (trimmed to the newest 200 lines);
 stderr of the last launchd run in ~/Library/Logs/system-health/stderr.log (overwritten each run). A dry run writes no file.
 Exit 0 every check ran, 1 a check or an inbox write failed.
-Env overrides (tests): SYSTEM_HEALTH_LOG, SYSTEM_HEALTH_STATE_DIR, SYSTEM_HEALTH_HOOKLOG_DIR, SYSTEM_HEALTH_RULES,
+Env overrides (tests): SYSTEM_HEALTH_LOG, SYSTEM_HEALTH_STATE_DIR, SYSTEM_HEALTH_HOOKLOG_DIR, SYSTEM_HEALTH_RULES, SYSTEM_HEALTH_VOCABULARY,
 SYSTEM_HEALTH_NOW (ISO timestamp), SYSTEM_HEALTH_OVERDUE_CMD and SYSTEM_HEALTH_INBOX_CMD
 (whitespace-separated commands; the inbox source, `status` and the line are appended to the latter).
 """
@@ -52,6 +55,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import traceback
@@ -72,6 +76,8 @@ INBOX_CMD = shlex.split(os.environ.get(
 STATE_DIR = Path(os.environ.get("SYSTEM_HEALTH_STATE_DIR", HOME / ".local/state/system-health"))
 HOOKLOG_DIR = Path(os.environ.get("SYSTEM_HEALTH_HOOKLOG_DIR", HOME / ".local/state/agent-hooks"))
 RULES_JSON = Path(os.environ.get("SYSTEM_HEALTH_RULES", HOME / "scripts/hooks/rules/rules.json"))
+VOCAB = Path(os.environ.get("SYSTEM_HEALTH_VOCABULARY", HOME / ".agents/VOCABULARY.md"))
+VOCAB_LIMIT = 6000  # characters, about 1,500 tokens
 NOISE_EVERY_DAYS = 7
 NOISE_WINDOW_DAYS = 7
 NOISE_REPEAT_FIRES = 3      # one reminder fired this often in one (session, agent) ...
@@ -119,6 +125,15 @@ def check_overdue_review() -> tuple[str, str] | None:
     if n == 0:
         return None
     return "overdue-review", f"{n} notes past their review date: {', '.join(spots[:3])}"
+
+
+def check_vocabulary_size() -> tuple[str, str] | None:
+    """Returns (inbox source, line) when the list is over its limit. Raises if the file is missing."""
+    n = len(VOCAB.read_text(encoding="utf-8"))
+    if n <= VOCAB_LIMIT:
+        return None
+    return "vocabulary-size", (f"Vocabulary list is {n:,} characters (about {n // 4:,} tokens), over its "
+                               f"{VOCAB_LIMIT:,} limit. Every new chat gets all of it: cut or merge terms.")
 
 
 def _now() -> datetime:
@@ -202,7 +217,17 @@ def check_hook_noise():
     return "hook-noise", "Hook noise this week: " + "; ".join(parts), commit
 
 
-CHECKS = [("overdue-review", check_overdue_review), ("hook-noise", check_hook_noise)]
+def check_disk_space() -> tuple[None, str]:
+    free_gib = shutil.disk_usage("/System/Volumes/Data").free / 1024**3
+    return None, f"Data volume has {free_gib:.1f} GiB free"
+
+
+CHECKS = [
+    ("disk-space", check_disk_space),
+    ("overdue-review", check_overdue_review),
+    ("vocabulary-size", check_vocabulary_size),
+    ("hook-noise", check_hook_noise),
+]
 
 
 def main() -> int:
@@ -225,6 +250,9 @@ def main() -> int:
             log(f"ok {name}: nothing to report")
             continue
         source, line, *rest = result
+        if source is None:
+            log(f"{name}: {line}")
+            continue
         if args.dry_run:
             log(f"dry-run {name}: would write: {line}")
             continue

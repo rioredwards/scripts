@@ -81,10 +81,16 @@ esac
 
 
 class SharedHooks(unittest.TestCase):
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.marker_state = Path(state.name)
+
     def run_hook(self, name, payload, **env):
         return subprocess.run(['bash', str(ROOT / 'hooks' / name)],
                               input=json.dumps(payload), text=True, capture_output=True,
-                              env={**os.environ, **env}, timeout=15)
+                              env={**os.environ, 'AGENT_RULES_STATE_DIR': str(self.marker_state), **env},
+                              timeout=15)
 
     def test_phase_read_and_reminder(self):
         sid = f'shared-hook-test-{os.getpid()}'
@@ -178,6 +184,64 @@ class SharedHooks(unittest.TestCase):
         r = self.run_hook('task-start.sh', {'session_id': 's', 'prompt': '<task-notification>done</task-notification>'})
         self.assertEqual(r.stdout, '')
 
+    def test_task_start_sends_once_per_context(self):
+        with tempfile.TemporaryDirectory() as td:
+            for agent in ('claude', 'codex'):
+                with self.subTest(agent=agent):
+                    transcript = Path(td) / f'{agent}.jsonl'
+                    transcript.write_text(json.dumps(
+                        {'payload': {'source': 'vscode'}} if agent == 'codex' else {'type': 'user'}
+                    ) + '\n')
+                    payload = {'session_id': f'{agent}-main', 'transcript_path': str(transcript)}
+
+                    def submit(prompt, **fields):
+                        r = self.run_hook('task-start.sh', {**payload, 'prompt': prompt, **fields})
+                        self.assertEqual((r.returncode, r.stderr), (0, ''))
+                        return r.stdout
+
+                    self.assertEqual(submit('a delegate prompt', agent_id='worker'), '')
+                    self.assertEqual(submit('<system-reminder>background</system-reminder>'), '')
+                    self.assertIn('utils:sesh', submit('fix the header'))
+                    self.assertEqual(submit('thanks'), '')
+                    self.assertEqual(submit('What did we learn about the new task?'), '')
+                    self.assertEqual(submit('New task: check the footer'), '')
+                    mail = submit('Can you check the work inbox?')
+                    self.assertIn('gws gmail', mail)
+                    self.assertNotIn('utils:sesh', mail)
+                    self.assertIn('utils:sesh', submit('fix the header', session_id=f'{agent}-fresh'))
+
+                    self.run_hook('compact-reanchor.sh', payload)
+                    self.assertIn('utils:sesh', submit('continue after compaction'))
+                    self.assertEqual(submit('thanks'), '')
+                    self.assertEqual(submit('thanks', session_id=f'{agent}-fresh'), '')
+
+    def test_task_start_marker_failures_deliver_visible_guidance(self):
+        payload = {'session_id': 'broken', 'prompt': 'fix the header'}
+        bad_parent = self.marker_state / 'not-a-directory'
+        bad_parent.touch()
+        r = self.run_hook('task-start.sh', payload, AGENT_RULES_STATE_DIR=str(bad_parent))
+        self.assertEqual(r.returncode, 0)
+        self.assertIn('marker directory unavailable', r.stdout)
+        self.assertIn('utils:sesh', r.stdout)
+
+        marker_dir = self.marker_state / 'agent-rules-broken-main'
+        marker_dir.mkdir()
+        (marker_dir / 'task-start-note').touch()
+        r = self.run_hook('task-start.sh', payload)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn('marker unavailable', r.stdout)
+        self.assertIn('utils:sesh', r.stdout)
+
+        rm = self.marker_state / 'rm'
+        rm.write_text('#!/bin/sh\necho "test reset failure" >&2\nexit 1\n')
+        rm.chmod(0o755)
+        r = self.run_hook('compact-reanchor.sh', payload,
+                          PATH=f'{self.marker_state}:{os.environ["PATH"]}')
+        self.assertEqual(r.returncode, 0)
+        self.assertIn('test reset failure', r.stderr)
+        self.assertIn('Could not reset the context reminders', r.stdout)
+        self.assertIn('utils:sesh', r.stdout)
+
     def test_subagent_start_gives_skill_and_sesh_rule(self):
         """Subagents never see Rio's prompts, so SubagentStart carries the same sesh-first rule
         (Dec 9: a subagent diagnosed a 502 cold). Lookup-only helpers stay quiet."""
@@ -262,6 +326,29 @@ class SharedHooks(unittest.TestCase):
                 r = self.run_hook('reply-cap.sh', {'transcript_path': str(t), 'stop_hook_active': False,
                                                    'last_assistant_message': words(reply_words)},
                                   AGENT_DELEGATE='')
+                self.assertEqual(r.returncode, code, (events, r.stderr))
+
+    def test_reply_cap_skips_workers_an_agent_started(self):
+        """Dec 24: Claude's Stop payload has no prompt, so workers' reports were cut off. The chat log
+        decides. A desk Rio started also gets worker messages, and he reads those replies."""
+        user = lambda text: {'type': 'user', 'message': {'content': text}}
+        agent = user('[T3 Code: the agent in T3 thread "abc" sent this message, not the user.]\n\nDo it')
+        rio = user('please look at this long question for me today thanks a lot')
+        tool = {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'ok'}]}}
+        note = user('<task-notification>done</task-notification>')
+        child = user('Delegated task node:delegated-task:abc [completed]:\n\nAll done')
+        pr = user('Update on pull request #9 (https://github.com/a/b/pull/9), which T3 Code is watching for you: merged')
+        queued = lambda e: {'type': 'attachment', 'attachment': {
+            'type': 'queued_command', 'commandMode': 'prompt', 'prompt': e['message']['content']}}
+        cases = [([agent, tool, note], 0), ([rio, tool, agent], 2), ([agent, rio], 2), ([rio], 2),
+                 ([agent, child], 0), ([agent, pr], 0), ([rio, child], 2), ([agent, queued(rio)], 2),
+                 ([agent, rio, queued(agent)], 0)]
+        for events, code in cases:
+            with tempfile.TemporaryDirectory() as td:
+                t = Path(td) / 't.jsonl'
+                t.write_text(''.join(json.dumps(e) + '\n' for e in events) + '{"type": "assist')
+                r = self.run_hook('reply-cap.sh', {'transcript_path': str(t), 'stop_hook_active': False,
+                                                   'last_assistant_message': 'word ' * 400}, AGENT_DELEGATE='')
                 self.assertEqual(r.returncode, code, (events, r.stderr))
 
     def test_claude_and_codex_register_same_hooks(self):

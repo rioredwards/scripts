@@ -29,7 +29,8 @@ expired="OAuth token expired or revoked (invalid_grant); run 'gog auth add <emai
 got="$(run Bash 'gog --readonly drive ls --max 1' "$expired")"
 expect "gog expired login is a login problem" "not a blocked file" "$got"
 expect "gog expired login suggests gws" "gws (work account)" "$got"
-expect "gog expired login names the share route" "share_file" "$got"
+expect "gog expired login requires approval before sharing" "Rio's explicit approval before changing file sharing, even to his other account" "$got"
+case "$got" in *share_file*) echo "FAIL expired login directs a share action"; fail=1 ;; esac
 expect "gog no login stored" "not a blocked file" "$(run Bash 'gog --readonly drive ls' 'missing --account (or set GOG_ACCOUNT, set default via `gog auth manage`, or store exactly one token)')"
 expect "gws dead login suggests gog" "gog (personal account)" "$(run Bash 'gws drive files list' '{"error":"invalid_grant","error_description":"Token has been expired or revoked."}')"
 expect "connector dead login" "not a blocked file" "$(run mcp__abc__read_file_content '' 'UNAUTHENTICATED: Request had invalid authentication credentials')"

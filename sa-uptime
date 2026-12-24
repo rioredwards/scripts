@@ -17,7 +17,7 @@ Runs from launchd (com.rioredwards.sa-uptime) on the Mac Mini, hourly 06:00-20:0
 
 Usage:
   sa-uptime            check, alert on change, update state
-  sa-uptime --dry-run  check for real, print what it would send; sends nothing, keeps state
+  sa-uptime --dry-run  check for real and print diagnostics; sends nothing and writes no files
 
 Files: state ~/.local/state/sa-uptime/state.json (overwritten in place, tiny);
 log ~/Library/Logs/sa-uptime/sa-uptime.log (trimmed to the newest 500 lines).
@@ -57,9 +57,11 @@ def now_local() -> str:
     return datetime.now().astimezone().strftime("%H:%M %Z")
 
 
-def log(msg: str) -> None:
+def log(msg: str, *, dry_run: bool = False) -> None:
     line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} {msg}"
     print(line, flush=True)
+    if dry_run:
+        return
     LOG.parent.mkdir(parents=True, exist_ok=True)
     with LOG.open("a") as f:
         f.write(line + "\n")
@@ -91,12 +93,12 @@ def fetch_once() -> tuple[bool, str, bool]:
     return True, f"HTTP 200 in {took:.2f}s", False
 
 
-def check() -> tuple[bool, str]:
+def check(*, dry_run: bool) -> tuple[bool, str]:
     for attempt in range(1, ATTEMPTS + 1):
         healthy, detail, retryable = fetch_once()
         if healthy or not retryable or attempt == ATTEMPTS:
             return healthy, detail
-        log(f"attempt {attempt} failed ({detail}); retrying in {RETRY_DELAY:g}s")
+        log(f"attempt {attempt} failed ({detail}); retrying in {RETRY_DELAY:g}s", dry_run=dry_run)
         time.sleep(RETRY_DELAY)
     raise AssertionError("unreachable")
 
@@ -135,9 +137,9 @@ def send(route: str, message: str) -> None:
 
 def run(dry: bool) -> int:
     state = load_state()
-    healthy, detail = check()
+    healthy, detail = check(dry_run=dry)
     status = "up" if healthy else "down"
-    log(f"{status.upper()}: {detail}")
+    log(f"{status.upper()}: {detail}", dry_run=dry)
 
     # A change since the last run starts a new notification; an unfinished one carries on.
     if status != state["status"]:
@@ -153,7 +155,7 @@ def run(dry: bool) -> int:
         if state["notified"].get(route):
             continue
         if dry:
-            log(f"dry-run: would send {route}: {msgs[route]}")
+            log(f"dry-run: would send {route}: {msgs[route]}", dry_run=True)
             continue
         try:
             send(route, msgs[route])
@@ -176,7 +178,7 @@ def main() -> int:
     try:
         return run(args.dry_run)
     except Exception:
-        log("ERROR: " + traceback.format_exc().strip().replace("\n", " | "))
+        log("ERROR: " + traceback.format_exc().strip().replace("\n", " | "), dry_run=args.dry_run)
         return 1
 
 

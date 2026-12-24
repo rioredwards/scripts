@@ -137,6 +137,23 @@ def stop(token, expired_only=False, release=False):
         print("dev-lease: stopped " + token)
 
 
+def clear_name(name):
+    """Free NAME for a fresh start. A reboot or crash leaves stopped pm2 entries whose lease is
+    gone; those run nothing, so drop them. A running server without a lease is never touched."""
+    with locked():
+        leases = [r for r in records() if r["name"] == name]
+        owned = {(r["pm_id"], r["created"]) for r in leases}
+        found = [p for p in processes() if p["name"] == name]
+        for proc in found:
+            if proc.get("pid") and (proc["pm_id"], proc["pm2_env"]["created_at"]) not in owned:
+                raise RuntimeError("%s is running (pid %s) without an owned lease; inspect it manually" % (name, proc["pid"]))
+        for proc in found:
+            pm2("delete", str(proc["pm_id"]))
+            print("dev-lease: removed %s pm2 entry %s" % ("running" if proc.get("pid") else "stopped", name))
+        for record in leases:
+            path_for(record["id"]).unlink()
+
+
 def sweep():
     failed = False
     for record in records():
@@ -226,12 +243,8 @@ def main(args):
         if not record:
             raise RuntimeError("no owned lease for pid %s; untracked servers need manual inspection" % args[1])
         stop(record["id"])
-    elif action == "stop-name":
-        with locked():
-            matches = [r for r in records() if r["name"] == args[1]]
-        if len(matches) != 1:
-            raise RuntimeError("no unique owned lease for %s; untracked servers need manual inspection" % args[1])
-        stop(matches[0]["id"])
+    elif action == "clear-name":
+        clear_name(args[1])
     elif action == "sweep":
         sweep()
     elif action == "sweep-all":

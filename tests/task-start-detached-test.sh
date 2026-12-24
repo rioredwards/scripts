@@ -5,6 +5,7 @@ root="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)"
 hook="$root/hooks/task-start.sh"
 td="$(mktemp -d)"; trap 'rm -rf "$td"' EXIT
 export TMPDIR="$td" HOME="${HOME}"
+export AGENT_RULES_STATE_DIR="$td"
 mkdir "$td/repo" "$td/plain"
 git -C "$td/repo" init -q -b main
 git -C "$td/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one

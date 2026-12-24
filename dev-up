@@ -260,13 +260,10 @@ serve_check reclaim
 # pm2 owns the process: `pm2 ls` lists it, `pm2 logs` tails it, and stopping it
 # sends SIGINT to the whole tree so portless removes its route and mapping.
 type -P pm2 >/dev/null || die "pm2 not found on PATH ($PATH). Installed already? This shell's PATH is missing /opt/homebrew/bin. Otherwise run: /opt/homebrew/bin/npm i -g pm2"
-# Match a bare pid line only: spawning the daemon (first run after a reboot) prints to stdout.
-if pm2 pid "$NAME" 2>/dev/null | grep -qxE '[0-9]+'; then
-  # Step 2 reuses a live server, so one still here failed or is mid-boot.
-  say "dev-up: pm2 already has $NAME, not answering; stopping it first"
-  /usr/bin/python3 "$LEASE_TOOL" stop-name "$NAME" >&2 \
-    || die "$NAME is in pm2 but dev-up holds no lease for it. Look at it (pm2 logs $NAME), then: pm2 delete $NAME && dev-up"
-fi
+# Step 2 reuses a live server, so an entry still here failed, is mid-boot, or is a
+# stopped leftover from a reboot. pm2 allows duplicate names, so clear it before starting.
+/usr/bin/python3 "$LEASE_TOOL" clear-name "$NAME" >&2 \
+  || die "could not clear the old pm2 entry $NAME (reason above). Look at it (pm2 logs $NAME), then: pm2 delete $NAME && dev-up"
 LOG="${DEV_UP_LOG_DIR:-$HOME/.local/state/dev-up}/$NAME.log"
 mkdir -p "$(dirname "$LOG")"; : > "$LOG"
 find "$(dirname "$LOG")" -name '*.log' -mtime +14 -delete  # bound: drop logs of checkouts unused for 14 days

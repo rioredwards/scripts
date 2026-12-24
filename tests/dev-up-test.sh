@@ -106,6 +106,7 @@ cat > "$tmp/bin/pm2" <<'STUB'
 #!/bin/sh
 case "$1" in
   start) printf '%s' "${PORTLESS_PREFIX-unset}" > "$PREFIX_SEEN"; exit 1 ;;
+  jlist) echo '[]' ;;
   *) exit 0 ;;
 esac
 STUB

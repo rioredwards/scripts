@@ -1,4 +1,4 @@
-# SpinCheck: three-day live trial
+# SpinCheck
 
 Skill: none. A narrow, read-only direction check, not a full code review.
 
@@ -55,5 +55,6 @@ Parent acts or explains disagreement and records a receipt with reviewer ID.
 Receipts are self-reported, not usefulness proof. Full reviews remain in native
 history; the hook retains 120 short references and 64 counters.
 
-Trial expires automatically three days after activation. Judge actual corrections,
+Rio switches it with `agent-toggle spin-check`; it turns itself off after
+`spin-check-ttl` minutes (three days unless set). Judge actual corrections,
 detours, missed reviews and interruptions. Wiring tests prove delivery, not value.

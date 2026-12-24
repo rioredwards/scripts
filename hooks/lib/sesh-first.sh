@@ -1,6 +1,6 @@
 #!/bin/sh
 # sesh-first.sh: Rio's "sesh and explore first" rule, one copy for every hook that
-# delivers it: task-start.sh (main agents, on Rio's prompts) and subagent-skill-note.sh
+# delivers it: task-start.sh (main agents, once per context) and subagent-skill-note.sh
 # (subagents, at spawn). Rio, 2026-10-21: "agents really need to just default to using
 # sesh all the time. it's critical"; 2026-12-09: sesh and explore are "the first place any
 # agent goes for almost any information" (L-0008).

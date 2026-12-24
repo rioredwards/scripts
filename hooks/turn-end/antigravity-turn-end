@@ -2,7 +2,17 @@
 set -eu
 
 stdin_json="$(cat)"
-transcript_path="$(echo "$stdin_json" | jq -r '.transcriptPath // .transcript_path // empty')"
+
+# Skip the pass that is about to be bounced and rewritten (reply-cap or response rule)
+# so one turn never triggers duplicate phone notes or audio clips.
+scripts_root="${SCRIPTS:-$HOME/scripts}"
+if [ -f "$scripts_root/hooks/lib/reply-cap-lib.sh" ]; then
+  # shellcheck source=/dev/null
+  . "$scripts_root/hooks/lib/reply-cap-lib.sh"
+  if reply_will_be_rewritten "$stdin_json"; then exit 0; fi
+fi
+
+transcript_path="$(printf '%s' "$stdin_json" | jq -r '.transcriptPath // .transcript_path // empty')"
 
 # Name the session that ended, so dispatch indexes only that session.
 HOOK_AGENT=antigravity
