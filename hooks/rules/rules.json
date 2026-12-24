@@ -300,7 +300,7 @@
         "input": "(^|\"cmd\":\"|[\\n;&|(){}`])[[:space:]]*(launchctl[[:space:]]+(load|bootstrap)|crontab[[:space:]]+(?!-l([[:space:]]|$)))"
       },
       "do": "remind",
-      "text": "Rio's automations (launchd, cron, scheduled tasks) run on the Mac Mini, and desktop scheduled tasks land in the app hosting this session. Check the `Machine:` line in your context first; on the MacBook, install it on the Mini over `ssh mini` instead. Nudge, not a block."
+      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? How will Rio find out it's broken? \"It started\" doesn't count. How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
     },
     {
       "id": "automations-on-mini-plist",
@@ -309,17 +309,17 @@
         "path": "LaunchAgents/[^[:space:]]*\\.plist$"
       },
       "do": "remind",
-      "text": "Rio's automations (launchd, cron, scheduled tasks) run on the Mac Mini, and desktop scheduled tasks land in the app hosting this session. Check the `Machine:` line in your context first; on the MacBook, install it on the Mini over `ssh mini` instead. Nudge, not a block."
+      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? How will Rio find out it's broken? \"It started\" doesn't count. How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
     },
     {
       "id": "automations-on-mini-mcp",
       "on": "tool",
       "match": {
-        "tool": "^mcp__scheduled-tasks__create_scheduled_task$",
-        "input": "."
+        "tool": "^mcp__(scheduled-tasks__create_scheduled_task|t3[-_]code__schedule_task)$",
+        "input": "\"cronExpression\"[[:space:]]*:[[:space:]]*\"|\"type\"[[:space:]]*:[[:space:]]*\"(interval|fixed_time|webhook)\""
       },
       "do": "remind",
-      "text": "Rio's automations (launchd, cron, scheduled tasks) run on the Mac Mini, and desktop scheduled tasks land in the app hosting this session. Check the `Machine:` line in your context first; on the MacBook, install it on the Mini over `ssh mini` instead. Temporary task (one night, one trial)? A repeating schedule has no end date and no unattended run can switch a task off (the app wants a person), so it outlives its job, as three one-night babysitters did after Nov 27. Prefer a loop inside a session (`/loop`), which ends with that session, or a one-time `fireAt` task, which switches itself off. If it must repeat, give its prompt a cutoff so late runs do nothing, and set Rio a reminder dated for its end (`utils:route`). Nudge, not a block."
+      "text": "Setting up a job that repeats? First answer Rio's question in plain words: If this runs every day, what will happen on day 1000? What piles up, and what keeps it small? What does it do when there's nothing left to do? What happens if it runs twice, or stops halfway? How will Rio find out it's broken? \"It started\" doesn't count. How much of Rio's time does it take each week? When does it end? Show him the answers, and keep the job off until he says yes. Repeating jobs run on the Mac Mini (`ssh mini` from the MacBook). Skip this for a one-time job or one he already approved. Nudge, not a block."
     },
     {
       "id": "no-draft-pr",

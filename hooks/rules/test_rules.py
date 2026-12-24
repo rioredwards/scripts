@@ -67,6 +67,7 @@ class RulesTests(unittest.TestCase):
             "test_registered_commands", "test_broken_knob_registry_keeps_ungated_rules", "test_shell_projection_errors_do_not_hide_path_denies",
             "test_pr_summaries_keep_the_length_cap_and_override", "test_pr_bodies_require_the_loc_table",
             "test_prepared_pr_body_files", "test_structured_pr_bodies", "test_pr_api_bodies",
+            "test_repeating_jobs_get_the_day_1000_question",
         }
         batch_response = self._testMethodName in ("test_asks_must_name_step_5", "test_away_bounces_every_question", "test_pr_issue_titles")
         if not delegate and not extra_env and ((kind == "tool" and self._testMethodName not in shell_checks) or batch_response):
@@ -816,20 +817,34 @@ class RulesTests(unittest.TestCase):
             with self.subTest(allowed=data):
                 self.assertNotIn("merge a PR", self.run_hook("tool", {"tool_name": name, "tool_input": data}).stdout)
 
-    def test_automations_get_the_mini_reminder(self):
+    def test_repeating_jobs_get_the_day_1000_question(self):
+        t3 = "mcp__t3-code__schedule_task"
         hits = [
             ("Bash", {"command": "launchctl bootstrap gui/501 ~/Library/LaunchAgents/x.plist"}),
             ("exec_command", {"cmd": "crontab -l > c; crontab c"}),
             ("Write", {"file_path": "/Users/x/Library/LaunchAgents/com.rio.job.plist", "content": "x"}),
-            ("mcp__scheduled-tasks__create_scheduled_task", {"name": "daily"}),
+            ("mcp__scheduled-tasks__create_scheduled_task", {"taskId": "daily", "cronExpression": "0 6 * * *"}),
+            (t3, {"title": "x", "enabled": False, "schedule": {"type": "fixed_time", "timeOfDay": "03:30"}}),
+            (t3, {"title": "x", "schedule": {"type": "interval", "everyMs": 60000}}),
+            ("mcp__t3_code__schedule_task", {"title": "x", "schedule": {"type": "webhook"}}),
         ]
         for name, data in hits:
             with self.subTest(hit=data):
-                self.assertIn("Mac Mini", self.run_hook("tool", {"tool_name": name, "tool_input": data}).stdout)
-        for cmd in ("launchctl list", "cat ~/Library/LaunchAgents/x.plist", "grep -n crontab notes.md"):
-            with self.subTest(quiet=cmd):
-                self.assertNotIn("Mac Mini", self.run_hook("tool", {"tool_name": "Bash", "tool_input": {"command": cmd}}).stdout)
-        self.assertNotIn("Mac Mini", self.run_hook("tool", {"tool_name": "Write", "tool_input": {"file_path": "/x/notes.md", "content": "crontab -e"}}).stdout)
+                out = self.run_hook("tool", {"tool_name": name, "tool_input": data}).stdout
+                self.assertIn("what will happen on day 1000?", out)
+                self.assertIn("Mac Mini", out)
+                self.assertNotIn('"deny"', out)
+        quiet = [("Bash", {"command": cmd}) for cmd in (
+            "launchctl list", "cat ~/Library/LaunchAgents/x.plist", "grep -n crontab notes.md")] + [
+            ("Write", {"file_path": "/x/notes.md", "content": "crontab -e"}),
+            ("mcp__scheduled-tasks__create_scheduled_task", {"taskId": "x", "fireAt": "2026-10-21T09:00:00-07:00"}),
+            (t3, {"title": "x", "schedule": {"type": "once", "runAt": "2026-12-30T10:00:00-08:00"}}),
+            (t3, {"scheduledTaskId": "x", "enabled": False}),
+            (t3, {"scheduledTaskId": "x", "prompt": 'Use "type": "interval" jobs.'}),
+        ]
+        for name, data in quiet:
+            with self.subTest(quiet=data):
+                self.assertNotIn("day 1000", self.run_hook("tool", {"tool_name": name, "tool_input": data}).stdout)
 
     def test_trial_text_in_agent_files_needs_a_review_date(self):
         """A trial/temporary line added to an agent file without `review: DATE` gets a reminder; with a date, or elsewhere, it stays quiet."""
