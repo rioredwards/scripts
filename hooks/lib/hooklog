@@ -126,6 +126,7 @@ LINE="$(jq -nr \
                    // $o.reason
                    // $o.hookSpecificOutput.additionalContext // $o.additionalContext
                    // $injected
+                   // $o.systemMessage
                    # Output that is not JSON (plain-text context, or a malformed
                    # deny) is never quiet: keep it so it cannot vanish into runs.tsv.
                    // (if $o == null then $out else "" end))

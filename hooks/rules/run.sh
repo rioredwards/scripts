@@ -14,10 +14,9 @@
 # Tool `remind` rules fire once per context: a marker per (session, agent or main, rule)
 # in lib/rule-markers.sh; compact-reanchor.sh clears them. `deny` always fires.
 #
-# Fails OPEN everywhere. A broken rules file must never wedge an agent: that
-# is the one place Rio's fail-fast-and-loud rule is the wrong call, because the
-# blast radius is every tool call on the machine. `validate.sh` is where a bad
-# rule is supposed to fail loudly, before it ships.
+# Fails OPEN but never silently. A broken rules file must not wedge every tool call on the
+# machine, so the call goes through; fail_open tells the session, hooklog and Rio's PM inbox.
+# `validate.sh` is where a bad rule fails before it ships.
 set -u
 
 KIND="${1:-}"
@@ -26,8 +25,38 @@ RULES="${AGENT_RULES_FILE:-$HOME/scripts/hooks/rules/rules.json}"
 KNOBS="${AGENT_KNOBS_FILE:-$(dirname "$0")/../../agent-knobs.json}"
 
 [ "$KIND" = "tool" ] || [ "$KIND" = "response" ] || exit 0
-[ -r "$RULES" ] || exit 0
-command -v jq >/dev/null 2>&1 || exit 0
+MARKDIR=""
+
+# One PM inbox line a day per problem and Mac. A test's own rules or knobs file is not Rio's problem.
+tell_rio() {
+  [ -z "${AGENT_RULES_FILE:-}${AGENT_KNOBS_FILE:-}" ] || return 0
+  "$HOME/dev/project-manager/scripts/pm_inbox.py" add agent-rules status "$1" >/dev/null ||
+    echo "rules/run.sh: could not write to the PM inbox: $1" >&2
+}
+
+# The check itself broke: let the call through, and say so once per context (every time without a
+# session id). Antigravity has no reminder channel, so there only the inbox line is left.
+fail_open() {
+  if [ -n "$MARKDIR" ]; then
+    [ -e "$MARKDIR/rules-check-broken" ] && exit 0
+    # Only a tool call marks it: turn-end hooks also run `response` and discard its output.
+    [ "$KIND" = "tool" ] && mkdir -p -m 700 "$MARKDIR" 2>/dev/null && : > "$MARKDIR/rules-check-broken"
+  fi
+  tell_rio "Guard rules are not being checked on $(hostname -s): agent commands go through unchecked, merges and secrets included. To find the broken rule, run ~/scripts/hooks/rules/validate.sh"
+  [ "$AGENT" = "antigravity" ] && exit 0
+  jq -nc --arg kind "$KIND" --arg why "$1" '
+    ("GUARD RULES ARE OFF: the rule check failed, so nothing is being blocked until it is fixed. Keep to the rules yourself and tell Rio in your reply. `~/scripts/hooks/rules/validate.sh` names a bad rule. Error: "
+      + ($why | gsub("\\s+"; " ") | .[0:300])) as $m
+    | {systemMessage: $m}
+      + (if $kind == "tool" then {hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $m}} else {} end)'
+  exit 0
+}
+
+if ! command -v jq >/dev/null 2>&1; then
+  tell_rio "Guard rules are not being checked on $(hostname -s): jq is missing. Agent commands go through unchecked, merges and secrets included."
+  [ "$AGENT" = "antigravity" ] || echo '{"systemMessage":"GUARD RULES ARE OFF: jq is missing, so nothing is being blocked."}'
+  exit 0
+fi
 
 PAYLOAD="$(cat)"
 [ -n "$PAYLOAD" ] || exit 0
@@ -67,7 +96,7 @@ if [ "$KIND" = "tool" ] && [ "$AGENT" = "antigravity" ]; then
           else
             . + {tool_name: $raw, tool_input: $a}
           end
-      else . end' 2>/dev/null)" || exit 0
+      else . end' 2>&1)" || fail_open "$PAYLOAD"
 fi
 if [ "$KIND" = "tool" ]; then
   TOOL="$(printf '%s' "$PAYLOAD" | jq -r '.tool_name // empty' 2>/dev/null)"
@@ -110,27 +139,30 @@ AGENT_SUB_ID="$(printf '%s' "$IDS_TSV" | cut -f2)"
 export AGENT_SESSION_ID
 
 # Tool reminders fire once per context: which reminders did this session+agent already show?
-MARKDIR=""; SEEN=""
-if [ "$KIND" = "tool" ]; then
-  . "$HOME/scripts/hooks/lib/rule-markers.sh"
-  if MARKDIR="$(rule_marker_dir "$AGENT_SESSION_ID" "${AGENT_SUB_ID:-main}")"; then
-    SEEN="$(ls -1 "$MARKDIR" 2>/dev/null)"
-  else
-    MARKDIR=""
-  fi
+SEEN=""
+. "$HOME/scripts/hooks/lib/rule-markers.sh"
+if MARKDIR="$(rule_marker_dir "$AGENT_SESSION_ID" "${AGENT_SUB_ID:-main}")"; then
+  SEEN="$(ls -1 "$MARKDIR" 2>/dev/null)"
+else
+  MARKDIR=""
 fi
 [ -r "$HOME/scripts/agent-hooks-env.sh" ] && . "$HOME/scripts/agent-hooks-env.sh"
 # A bad registry drops only `when`-gated rules; never-merge-pr and kin still fire.
 KNOB_LIST="$(jq -cs '.[0].knobs | arrays' "$KNOBS" 2>/dev/null)"
-[ -n "$KNOB_LIST" ] || KNOB_LIST='[]'
+if [ -z "$KNOB_LIST" ]; then
+  KNOB_LIST='[]'
+  tell_rio "Some guard rules are off on $(hostname -s): ~/scripts/agent-knobs.json cannot be read, so the rules for unattended sessions do not apply."
+fi
 
 VERDICT="$(
   printf '%s' "$PAYLOAD" | jq -r \
     --slurpfile cfg "$RULES" --argjson knobs "$KNOB_LIST" \
     --argjson pr_body "$PR_BODY" \
     --arg input_override "$INPUT_OVERRIDE" --arg tool_override "$TOOL" --arg response_text "$TEXT" --argjson test_mode false --argjson limited "$LIMITED" --arg kind "$KIND" --arg seen "$SEEN" \
-    -f "$(dirname "$0")/evaluate.jq" 2>/dev/null
-)" || exit 0
+    -f "$(dirname "$0")/evaluate.jq" 2>&1
+)" || fail_open "$VERDICT"
+# Working again: a later break in this context is told again.
+case "$SEEN" in *rules-check-broken*) rm -f "$MARKDIR/rules-check-broken" ;; esac
 
 DECISION="$(printf '%s' "$VERDICT" | cut -f1)"
 IDS="$(printf '%s' "$VERDICT" | cut -f2)"

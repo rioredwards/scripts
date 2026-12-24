@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -64,7 +65,7 @@ class RulesTests(unittest.TestCase):
             "test_denies_always_fire",
             "test_compaction_clears_the_markers_in_both_harnesses", "test_compaction_clears_markers_for_delegates_too",
             "test_marker_problems_fire_anyway", "test_instruction_file_reminder_probes_fire_once_then_stay_quiet",
-            "test_registered_commands", "test_broken_knob_registry_keeps_ungated_rules", "test_shell_projection_errors_do_not_hide_path_denies",
+            "test_registered_commands", "test_a_broken_check_lets_the_call_through_and_says_so", "test_broken_knob_registry_keeps_ungated_rules", "test_shell_projection_errors_do_not_hide_path_denies",
             "test_pr_summaries_keep_the_length_cap_and_override", "test_pr_bodies_require_the_loc_table",
             "test_prepared_pr_body_files", "test_structured_pr_bodies", "test_pr_api_bodies",
             "test_no_draft_pr", "test_repeating_jobs_get_the_day_1000_question",
@@ -640,6 +641,56 @@ class RulesTests(unittest.TestCase):
                 self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
                 result = self.run_hook("response", {"last_assistant_message": "Okay to merge?"}, AGENT_KNOBS_FILE=knobs)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_broken_check_lets_the_call_through_and_says_so(self):
+        """One bad pattern, a truncated file, an empty file: never blocks, never silent."""
+        home = Path(self.state) / "home"
+        hooks, inbox = home / "scripts/hooks", home / "dev/project-manager/scripts/pm_inbox.py"
+        shutil.copytree(ROOT.parent / "rules", hooks / "rules", ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+        shutil.copytree(ROOT.parent / "lib", hooks / "lib")
+        shutil.copy(ROOT.parent.parent / "agent-knobs.json", home / "scripts/agent-knobs.json")
+        inbox.parent.mkdir(parents=True)
+        inbox.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/inbox.txt"\n')
+        inbox.chmod(0o755)
+        live, log = hooks / "rules/rules.json", home / "log/hooks.jsonl"
+        good = live.read_text()
+        one_bad = json.loads(good)
+        next(r for r in one_bad["rules"] if r["id"] == "no-em-dash-shell-writes")["match"]["input"] = "(oops"
+        env = {k: v for k, v in os.environ.items() if k not in ("AGENT_RULES_FILE", "AGENT_KNOBS_FILE", "AGENT_DELEGATE")}
+        env.update(HOME=str(home), AGENT_RULES_STATE_DIR=str(home / "marks"), AGENT_HOOK_LOG=str(log))
+
+        def call(kind, session, agent=""):
+            payload = {"session_id": session, "tool_name": "Bash", "tool_input": {"command": "gh pr " + "merge 5"},
+                       "last_assistant_message": "Done."}
+            return subprocess.run([str(hooks / "lib/hooklog"), "PreToolUse" if kind == "tool" else "Stop",
+                                   'sh "$HOME/scripts/hooks/rules/run.sh" %s %s' % (kind, agent)],
+                                  input=json.dumps(payload), text=True, capture_output=True, env=env)
+
+        for name, text in (("pattern", json.dumps(one_bad)), ("truncated", good.rstrip()[:-1]), ("empty", "")):
+            with self.subTest(name):
+                live.write_text(text)
+                (home / "inbox.txt").unlink(missing_ok=True)
+                log.unlink(missing_ok=True)
+                first = call("tool", name)
+                self.assertEqual(first.returncode, 0, first.stderr)
+                out = json.loads(first.stdout)
+                self.assertIn("GUARD RULES ARE OFF", out["systemMessage"])
+                self.assertIn("GUARD RULES ARE OFF", out["hookSpecificOutput"]["additionalContext"])
+                self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
+                if name == "pattern":
+                    self.assertIn("rule no-em-dash-shell-writes:", out["systemMessage"])
+                self.assertIn("agent-rules status Guard rules are not being checked", (home / "inbox.txt").read_text())
+                self.assertIn("GUARD RULES ARE OFF", json.loads(log.read_text())["reason"])
+                self.assertEqual(call("tool", name).stdout, "")  # told once per context
+                if name != "pattern":  # a bad tool rule leaves the reply rules working
+                    reply = json.loads(call("response", name + "-reply").stdout)
+                    self.assertEqual(list(reply), ["systemMessage"])
+                    self.assertIn("GUARD RULES ARE OFF", json.loads(log.read_text().splitlines()[-1])["reason"])
+                self.assertEqual(call("tool", name + "-ag", "antigravity").stdout, "")
+                live.write_text(good)
+                self.assertIn('"deny"', call("tool", name).stdout)
+                live.write_text(text)
+                self.assertIn("GUARD RULES ARE OFF", call("tool", name).stdout)  # fixed, then broken again
 
     def test_pr_issue_titles(self):
         allowed = [

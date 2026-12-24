@@ -74,12 +74,12 @@
   def knob($n): first($knobs[] | select(.name == $n)) as $k
     | ($effective_env[$k.key] // "") | if . == "" then ($k.default // "") else . end;
 
-  [ (($cfg[0].rules) // [])[]
+  [ ($cfg[0].rules | if type == "array" and length > 0 then .[] else error("rules.json has no rules") end)
     | select(.on == $kind)
     | select(.when == null or (knob(.when.knob) as $v | .when.in | index($v)) != null)
     | select(($limited | not) or .scope == "all")
     | select(. as $r | $kind != "tool" or $r.do != "remind" or (($seen | split("\n") | index($r.id)) == null))
-    | select(hit(.)) ]                      as $fired
+    | select(. as $r | try hit($r) catch error("rule \($r.id): \(.)")) ] as $fired
   | ($fired | map(select(.do == "deny")))   as $denies
   | if ($fired | length) == 0 then "none\t\t"
     elif ($denies | length) > 0 and $kind == "tool"
