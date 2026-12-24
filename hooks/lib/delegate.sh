@@ -15,7 +15,8 @@
 #                     - Codex: originator == "Claude Code" or subagent thread_spawn
 #                     - Antigravity: native subagent SYSTEM_MESSAGE with [Message] ... sender=
 #   T3 delegate       Antigravity/Codex/Claude prompt prefixed with T3 Code's
-#                     "[T3 Code: the agent in T3 thread ..." delegation banner
+#                     "[T3 Code: the agent in T3 thread ..." delegation banner. When the
+#                     payload has no prompt (Claude Stop), the chat log is read instead.
 #
 # usage:  . "$HOME/scripts/hooks/lib/delegate.sh"
 #         hook_is_delegate "$PAYLOAD" && exit 0
@@ -37,5 +38,21 @@ hook_is_delegate() {
       (.subagent.thread_spawn.parent_thread_id // "") != "" else false end) or
     (.source == "SYSTEM" and .type == "SYSTEM_MESSAGE" and
       ((.content // "") | test("<SYSTEM_MESSAGE>\\s*\\[Message\\][^\\n]*\\bsender=")))
-  ' >/dev/null 2>&1
+  ' >/dev/null 2>&1 && return 0
+  # Claude's end-of-reply payload has no prompt, so read the chat log. A worker's chat was started by an
+  # agent AND its newest message is from one. Both, because Rio's desks also get messages from their
+  # workers, and Rio sometimes types in a worker's chat; he reads those replies. Automatic "task done"
+  # and pull request notes are nobody's message. A message sent mid-turn is logged as a queued_command. The added newline
+  # keeps a half-written last line from sticking to the one before it.
+  printf '%s' "${1:-}" | jq -e 'has("last_assistant_message") and (.lastUserInput // .prompt // "") == ""' >/dev/null 2>&1 || return 1
+  head -n 1 "$_t" | jq -e 'has("payload")' >/dev/null 2>&1 && return 1  # Codex log
+  _worker='first(inputs | fromjson?
+    | if .type == "user" and (.isMeta // .isCompactSummary // false | not) then .message.content
+      elif .attachment.type? == "queued_command" and .attachment.commandMode != "task-notification" then .attachment.prompt
+      else empty end
+    | if type == "string" then . else (map(select(.type == "text") | .text) | join(" ")) end
+    | gsub("<system-reminder>[\\s\\S]*?</system-reminder>"; "")
+    | select(test("\\S") and (test("^\\s*(<task-notification|Delegated task node:|Update on pull request #\\d+ \\([^)]*\\), which T3 Code is watching)") | not)))
+    | test("^\\s*\\[T3 Code: the agent in T3 thread \"")'
+  [ "$(jq -nR "$_worker" "$_t" 2>/dev/null)" = true ] && [ "$({ cat "$_t"; echo; } | tail -r | jq -nR "$_worker" 2>/dev/null)" = true ]
 }

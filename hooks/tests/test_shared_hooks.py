@@ -328,6 +328,29 @@ class SharedHooks(unittest.TestCase):
                                   AGENT_DELEGATE='')
                 self.assertEqual(r.returncode, code, (events, r.stderr))
 
+    def test_reply_cap_skips_workers_an_agent_started(self):
+        """Dec 24: Claude's Stop payload has no prompt, so workers' reports were cut off. The chat log
+        decides. A desk Rio started also gets worker messages, and he reads those replies."""
+        user = lambda text: {'type': 'user', 'message': {'content': text}}
+        agent = user('[T3 Code: the agent in T3 thread "abc" sent this message, not the user.]\n\nDo it')
+        rio = user('please look at this long question for me today thanks a lot')
+        tool = {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'ok'}]}}
+        note = user('<task-notification>done</task-notification>')
+        child = user('Delegated task node:delegated-task:abc [completed]:\n\nAll done')
+        pr = user('Update on pull request #9 (https://github.com/a/b/pull/9), which T3 Code is watching for you: merged')
+        queued = lambda e: {'type': 'attachment', 'attachment': {
+            'type': 'queued_command', 'commandMode': 'prompt', 'prompt': e['message']['content']}}
+        cases = [([agent, tool, note], 0), ([rio, tool, agent], 2), ([agent, rio], 2), ([rio], 2),
+                 ([agent, child], 0), ([agent, pr], 0), ([rio, child], 2), ([agent, queued(rio)], 2),
+                 ([agent, rio, queued(agent)], 0)]
+        for events, code in cases:
+            with tempfile.TemporaryDirectory() as td:
+                t = Path(td) / 't.jsonl'
+                t.write_text(''.join(json.dumps(e) + '\n' for e in events) + '{"type": "assist')
+                r = self.run_hook('reply-cap.sh', {'transcript_path': str(t), 'stop_hook_active': False,
+                                                   'last_assistant_message': 'word ' * 400}, AGENT_DELEGATE='')
+                self.assertEqual(r.returncode, code, (events, r.stderr))
+
     def test_claude_and_codex_register_same_hooks(self):
         """A guard hook added for one agent must reach the other (ledger: Codex runs the same guard hooks)."""
         def hooks(path):
