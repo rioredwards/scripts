@@ -20,19 +20,21 @@ case "$mode" in ''|--antigravity) ;; *) echo "emit.sh: unknown flag: $mode" >&2;
 
 # The hook payload names the session, so providers read its knob layer
 # (agent-hooks-env.sh) instead of only the machine's, and its transcript, so
-# they can tell a Codex/Antigravity session from a Claude one, and its cwd (the session's directory).
+# they can tell a Codex/Antigravity session from a Claude one, its cwd (the session's directory),
+# and its source (startup, resume, clear or compact), so a provider can skip what a resumed chat still holds.
 payload=""
 [ -t 0 ] || payload="$(cat)"
 AGENT_SESSION_ID="$(printf '%s' "$payload" | jq -r '.session_id // .conversationId // empty' 2>/dev/null || true)"
 AGENT_TRANSCRIPT_PATH="$(printf '%s' "$payload" | jq -r '.transcript_path // .transcriptPath // empty' 2>/dev/null || true)"
 AGENT_SESSION_CWD="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null || true)"
+AGENT_SESSION_SOURCE="$(printf '%s' "$payload" | jq -r '.source // empty' 2>/dev/null || true)"
 is_antigravity=0
 if [ "$mode" = --antigravity ] || [ "$(printf '%s' "$payload" | jq -r 'has("conversationId")' 2>/dev/null || true)" = "true" ]; then
   is_antigravity=1
   AGENT_HOOK_CLIENT=antigravity
   export AGENT_HOOK_CLIENT
 fi
-export AGENT_SESSION_ID AGENT_TRANSCRIPT_PATH AGENT_SESSION_CWD
+export AGENT_SESSION_ID AGENT_TRANSCRIPT_PATH AGENT_SESSION_CWD AGENT_SESSION_SOURCE
 
 providers="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/providers"
 
