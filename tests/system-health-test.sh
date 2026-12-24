@@ -9,6 +9,7 @@ printf '#!/bin/sh\necho "$@" >> "%s/inbox.out"\n' "$tmp" > "$tmp/inbox"; chmod +
 fake() { printf '#!/bin/sh\n%s\nexit %s\n' "$1" "${2:-0}" > "$tmp/overdue"; chmod +x "$tmp/overdue"; export SYSTEM_HEALTH_OVERDUE_CMD="$tmp/overdue"; }
 export SYSTEM_HEALTH_STATE_DIR="$tmp/state" SYSTEM_HEALTH_HOOKLOG_DIR="$tmp/hooklog" SYSTEM_HEALTH_RULES="$tmp/rules.json"
 export SYSTEM_HEALTH_NOW="2026-12-10T12:00:00Z"
+export SYSTEM_HEALTH_VOCABULARY="$tmp/vocabulary.md"; echo "glance: quick look" > "$tmp/vocabulary.md"
 mkdir -p "$tmp/state" "$tmp/hooklog"; echo "2026-12-09T12:00:00Z" > "$tmp/state/hook-noise.last"  # overdue tests: noise check not due
 fail() { echo "FAIL $*" >&2; exit 1; }
 
@@ -40,6 +41,19 @@ export SYSTEM_HEALTH_OVERDUE_CMD="$tmp/missing-script"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/inbox"
 if "$root/system-health" >/dev/null 2>"$tmp/err"; then fail "unrunnable overdue script must exit 1"; fi
 grep -q "FAIL overdue-review" "$SYSTEM_HEALTH_LOG" || fail "failure not in log"
+
+# vocabulary-size: silent at the limit, one line past it, loud when the file is missing.
+printf '#!/bin/sh\necho "$@" >> "%s/inbox.out"\n' "$tmp" > "$tmp/inbox"; rm -f "$tmp/inbox.out"
+fake 'echo "overdue-review: 0 overdue"'
+head -c 6000 /dev/zero | tr '\0' x > "$tmp/vocabulary.md"
+"$root/system-health" >/dev/null || fail "list at the limit exits 0"
+[ ! -e "$tmp/inbox.out" ] || fail "list at the limit must be silent"
+printf x >> "$tmp/vocabulary.md"
+"$root/system-health" >/dev/null || fail "list over the limit exits 0"
+grep -q "^vocabulary-size status Vocabulary list is 6,001 characters" "$tmp/inbox.out" || fail "vocabulary line wrong: $(cat "$tmp/inbox.out")"
+rm "$tmp/vocabulary.md"
+if "$root/system-health" >/dev/null 2>&1; then fail "missing vocabulary must exit 1"; fi
+echo "glance: quick look" > "$tmp/vocabulary.md"
 
 # hook-noise: weekly gate, thresholds, state advance, dry run.
 rm -f "$tmp/state/hook-noise.last" "$tmp/inbox.out"

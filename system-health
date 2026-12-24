@@ -14,6 +14,9 @@ Checks:
                   permanent unnoticed; this is the daily look. When N > 0 it writes one PM inbox line:
                   "<N> notes past their review date: <first 3 file:line>". Facts only; Rio decides.
 
+  vocabulary-size Rio's shared vocabulary (~/.agents/VOCABULARY.md) over VOCAB_LIMIT characters. Every new
+                  chat gets the whole list, so past the limit it needs terms cut or merged. The limit is Rio's.
+
   hook-noise      weekly (not daily: it skips itself unless 7 days passed since its last run, state file
                   ~/.local/state/system-health/hook-noise.last, advanced only after a successful run).
                   Reads the hook log (~/.local/state/agent-hooks/hooks.jsonl and hooks.jsonl.1) rows of
@@ -40,7 +43,7 @@ Usage:
 Files: log ~/Library/Logs/system-health/system-health.log (trimmed to the newest 200 lines);
 stderr of the last launchd run in ~/Library/Logs/system-health/stderr.log (overwritten each run). A dry run writes no file.
 Exit 0 every check ran, 1 a check or an inbox write failed.
-Env overrides (tests): SYSTEM_HEALTH_LOG, SYSTEM_HEALTH_STATE_DIR, SYSTEM_HEALTH_HOOKLOG_DIR, SYSTEM_HEALTH_RULES,
+Env overrides (tests): SYSTEM_HEALTH_LOG, SYSTEM_HEALTH_STATE_DIR, SYSTEM_HEALTH_HOOKLOG_DIR, SYSTEM_HEALTH_RULES, SYSTEM_HEALTH_VOCABULARY,
 SYSTEM_HEALTH_NOW (ISO timestamp), SYSTEM_HEALTH_OVERDUE_CMD and SYSTEM_HEALTH_INBOX_CMD
 (whitespace-separated commands; the inbox source, `status` and the line are appended to the latter).
 """
@@ -73,6 +76,8 @@ INBOX_CMD = shlex.split(os.environ.get(
 STATE_DIR = Path(os.environ.get("SYSTEM_HEALTH_STATE_DIR", HOME / ".local/state/system-health"))
 HOOKLOG_DIR = Path(os.environ.get("SYSTEM_HEALTH_HOOKLOG_DIR", HOME / ".local/state/agent-hooks"))
 RULES_JSON = Path(os.environ.get("SYSTEM_HEALTH_RULES", HOME / "scripts/hooks/rules/rules.json"))
+VOCAB = Path(os.environ.get("SYSTEM_HEALTH_VOCABULARY", HOME / ".agents/VOCABULARY.md"))
+VOCAB_LIMIT = 6000  # characters, about 1,500 tokens
 NOISE_EVERY_DAYS = 7
 NOISE_WINDOW_DAYS = 7
 NOISE_REPEAT_FIRES = 3      # one reminder fired this often in one (session, agent) ...
@@ -120,6 +125,15 @@ def check_overdue_review() -> tuple[str, str] | None:
     if n == 0:
         return None
     return "overdue-review", f"{n} notes past their review date: {', '.join(spots[:3])}"
+
+
+def check_vocabulary_size() -> tuple[str, str] | None:
+    """Returns (inbox source, line) when the list is over its limit. Raises if the file is missing."""
+    n = len(VOCAB.read_text(encoding="utf-8"))
+    if n <= VOCAB_LIMIT:
+        return None
+    return "vocabulary-size", (f"Vocabulary list is {n:,} characters (about {n // 4:,} tokens), over its "
+                               f"{VOCAB_LIMIT:,} limit. Every new chat gets all of it: cut or merge terms.")
 
 
 def _now() -> datetime:
@@ -211,6 +225,7 @@ def check_disk_space() -> tuple[None, str]:
 CHECKS = [
     ("disk-space", check_disk_space),
     ("overdue-review", check_overdue_review),
+    ("vocabulary-size", check_vocabulary_size),
     ("hook-noise", check_hook_noise),
 ]
 
