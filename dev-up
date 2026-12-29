@@ -18,7 +18,9 @@
 # Prints on success (stdout, last line):   URL pm2=<name> lease=<token> created|reused
 # Exit codes: 0 started or already running · 1 server failed or reused server
 # erroring (log tail printed when we started it) · 2 could not even try (no script, no pm2, not a repo)
-# · 3 refused: 3 dev servers already run on this Mac. It lists them and stops none.
+# · 3 not started: 3 dev servers already run on this Mac and all are in use (listed).
+# Limit: 3 dev servers at once. At the limit it stops the one unused longest (no page open,
+# no log output for 30 minutes) and prints the link that died: pass that on in your reply.
 # Logs: pm2 logs <name> · list: dev-ls · stop: dev-lease stop <token>
 # Lifetime: a server outlives the agent that started it and stops at lease expiry (12 hours; rerunning dev-up renews it).
 #
@@ -26,7 +28,7 @@
 set -euo pipefail
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
-  sed -n '3,25p' "$0"; exit 0
+  sed -n '3,27p' "$0"; exit 0
 fi
 LEASE_TOOL="$(cd "$(dirname "$0")" && pwd)/dev-lease"
 lease=""
@@ -279,7 +281,7 @@ lease="$(/usr/bin/python3 "$LEASE_TOOL" start "$NAME" -- env ${session_env[@]+"$
   pm2 start portless --name "$NAME" --interpreter none --cwd "$ROOT" --no-autorestart \
   --kill-timeout 20000 --output "$LOG" --error "$LOG" -- run --tailscale "${CMD[@]}")" || {
   rc=$?
-  [[ $rc == 3 ]] && exit 3  # the limit; dev-lease printed what is running
+  [[ $rc == 3 ]] && exit 3  # all in use; dev-lease printed them
   die "not started (reason above). Fix that, or look at the old entry (pm2 logs $NAME), then rerun: dev-up"
 }
 

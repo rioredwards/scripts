@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Owned dev-server leases on pm2 processes. dev-up starts/renews; release TOKEN at task completion.
 
-At most 3 dev servers run at once on each Mac. start refuses another (exit 3), lists the
-running ones and stops none of them. stop TOKEN stops one owned server; sweep expires leases. install schedules an hourly
-sweep on the Mini only. Servers dev-up did not start are never adopted or stopped.
+At most 3 dev servers run at once on each Mac. At the limit, start stops the one unused longest and
+says which link died. Unused: no page connected and no log output for 30 minutes. If none is unused it
+starts nothing and exits 3. stop TOKEN stops one owned server; sweep expires leases. install schedules
+an hourly sweep on the Mini only. Servers dev-up did not start are never adopted or stopped.
 """
 import contextlib
 import fcntl
@@ -20,6 +21,7 @@ import uuid
 
 TTL = 12 * 60 * 60
 LIMIT = 3  # dev servers running at once on this Mac; Rio set it
+UNUSED_AFTER = 30 * 60  # seconds without a connected page or log output
 HERE = Path(__file__).resolve()
 LABEL = "com.rioredwards.dev-lease"
 LOG = Path.home() / "Library/Logs/dev-lease.log"
@@ -99,40 +101,79 @@ def ago(seconds):
     return "%dh %dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
 
 
-def describe(proc):
-    """What a refused agent needs to choose with: link, age, last log output, checkout, stop command."""
+def route(proc):
+    """portless's route for this server (its link and app port), None while it is still booting."""
+    path = Path(os.environ.get("PORTLESS_STATE_DIR", Path.home() / ".portless")) / "routes.json"
+    found = [r for r in (json.loads(path.read_text()) if path.exists() else []) if r["pid"] == proc["pid"]]
+    return found[-1] if found else None
+
+
+def connected(port):
+    """Is anything connected to the app right now? An open page of a hot-reloading app stays connected."""
+    result = subprocess.run(["/usr/sbin/lsof", "-w", "-nP", "-t", "-iTCP:%d" % port, "-sTCP:ESTABLISHED"],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode not in (0, 1) or result.stderr:
+        raise RuntimeError("lsof failed on port %d: %s" % (port, result.stderr.strip()))
+    return bool(result.stdout.strip())
+
+
+def quiet_for(proc):
+    """Seconds since the server was last used: 0 with a page open, else since its last log line or its start."""
+    found = route(proc)
+    if found and connected(found["port"]):
+        return 0
     env = proc["pm2_env"]
-    routes = Path(os.environ.get("PORTLESS_STATE_DIR", Path.home() / ".portless")) / "routes.json"
-    urls = [r.get("tailscaleUrl") for r in (json.loads(routes.read_text()) if routes.exists() else []) if r["pid"] == proc["pid"]]
     log = Path(env["pm_out_log_path"])
-    output = "last output %s ago" % ago(time.time() - log.stat().st_mtime) if log.exists() else "no log"
-    token = next((r["id"] for r in records() if (r["pm_id"], r["created"]) == (proc["pm_id"], env["created_at"])), None)
-    return "  %s\n    %s\n    up %s, %s, checkout %s\n    stop: %s" % (
-        proc["name"], (urls and urls[-1]) or "no link yet", ago(time.time() - env["created_at"] / 1000), output,
-        env["pm_cwd"], "dev-lease stop " + token if token else "no lease; inspect it manually")
+    return time.time() - max(env["created_at"] / 1000, log.stat().st_mtime if log.exists() else 0)
 
 
-def check_limit(name):
-    """Refuse to start NAME beside LIMIT others. Counts running pm2 processes launched through portless,
-    leased or not; a restart of NAME itself takes no extra place."""
+def link(proc):
+    return (route(proc) or {}).get("tailscaleUrl") or "no link"
+
+
+def lease_of(proc):
+    return next((r for r in records() if r["name"] == proc["name"]
+                 and (r["pm_id"], r["created"]) == (proc["pm_id"], proc["pm2_env"]["created_at"])), None)
+
+
+def pick_unused(name):
+    """The servers to stop so NAME can start within LIMIT, quietest first; usually none or one. Counts
+    running pm2 processes launched through portless, leased or not; a restart of NAME itself takes no
+    extra place. Only a leased server can be picked."""
     others = [p for p in processes() if p.get("pid") and p["name"] != name
               and os.path.basename(p["pm2_env"]["pm_exec_path"]) == "portless"]
-    if len(others) >= LIMIT:
+    excess = len(others) - LIMIT + 1
+    if excess <= 0:
+        return []
+    ranked = sorted(((quiet_for(p), p) for p in others), key=lambda pair: -pair[0])
+    unused = [(quiet, p) for quiet, p in ranked if quiet >= UNUSED_AFTER and lease_of(p)]
+    if len(unused) < excess:
         raise LimitReached("\n".join(
-            ["NOT STARTED: %d dev servers are already running on this Mac and Rio's limit is %d. This checkout has no link." % (len(others), LIMIT)]
-            + [describe(p) for p in others]
-            + ["Nothing was stopped. Stop one only if you started it and its link is no longer needed, then rerun dev-up.",
-               "Otherwise tell whoever gave you this task that the limit is full, with the list above. Rio may have any of",
-               "these links open, so he picks. If you are told to stop one, say in your reply which link is now dead.",
+            ["NOT STARTED: %d dev servers are running, the limit is %d, and too few are free to stop. This checkout has no link." % (len(others), LIMIT)]
+            + ["  %s  %s\n    %s, checkout %s" % (
+                p["name"], link(p),
+                "no lease, so never stopped automatically" if not lease_of(p)
+                else "connected right now" if quiet == 0 else "last used %s ago" % ago(quiet), p["pm2_env"]["pm_cwd"]) for quiet, p in ranked]
+            + ["Nothing was stopped. A server frees up %s after its last use: go on with work that needs no server, then" % ago(UNUSED_AFTER),
+               "rerun dev-up. If one of these is yours and you are done with it, dev-lease stop it now.",
                "Do not start the app another way."]))
+    return unused[:excess]
 
 
 def start(name, command):
-    """Check the limit, free NAME, run COMMAND (a pm2 start) and lease the result, all under one
+    """Make room, free NAME, run COMMAND (a pm2 start) and lease the result, all under one
     lock so two agents cannot both take the last place."""
     with locked():
-        check_limit(name)
+        unused = pick_unused(name)
         clear_name(name)
+        for quiet, proc in unused:
+            url = link(proc)
+            remove(lease_of(proc))
+            print("dev-lease: STOPPED %s to make room (limit %d; unused for %s).\n"
+                  "  Dead link: %s  (the address may open a different app from now on)\n"
+                  "  Bring it back: run dev-up in %s\n"
+                  "  Say in your reply that this link is dead." % (
+                      proc["name"], LIMIT, ago(quiet), url, proc["pm2_env"]["pm_cwd"]), file=sys.stderr)
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=180)
         except subprocess.TimeoutExpired:
@@ -181,14 +222,19 @@ def stop(token, expired_only=False, release=False):
         if release and record.get("shared"):
             print("dev-lease: reused by another task; kept until lease expiry")
             return
-        # pm2 sends SIGINT to the process tree, so portless removes its route and
-        # Tailscale mapping, then SIGKILLs whatever outlives dev-up's kill timeout.
-        if process(record):
-            pm2("delete", str(record["pm_id"]))
-            if process(record):
-                raise RuntimeError("pm2 process %s survived delete; left for inspection" % record["pm_id"])
-        path_for(token).unlink()
+        remove(record)
         print("dev-lease: stopped " + token)
+
+
+def remove(record):
+    """Stop the leased server and drop its lease. pm2 sends SIGINT to the process tree, so portless
+    removes its route and Tailscale mapping, then SIGKILLs whatever outlives dev-up's kill timeout.
+    Caller holds the lock."""
+    if process(record):
+        pm2("delete", str(record["pm_id"]))
+        if process(record):
+            raise RuntimeError("pm2 process %s survived delete; left for inspection" % record["pm_id"])
+    path_for(record["id"]).unlink()
 
 
 def clear_name(name):
