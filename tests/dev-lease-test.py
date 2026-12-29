@@ -163,6 +163,40 @@ class LeaseTests(unittest.TestCase):
                 lease.clear_name("dev-app-abc123")
             pm2.assert_not_called()
 
+    def others(self, count, pid=50, exe="/opt/homebrew/bin/portless"):
+        return [{"pm_id": 10 + i, "name": "dev-other-%d" % i, "pid": pid and pid + i,
+                 "pm2_env": {"pm_exec_path": exe, "pm_out_log_path": "/nope", "pm_cwd": "/w", "created_at": 1000}}
+                for i in range(count)]
+
+    def start(self, procs):
+        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with patch.object(lease, "processes", return_value=procs), patch.object(lease, "clear_name") as clear, \
+                patch.object(lease, "create", return_value="token"), \
+                patch.object(lease.subprocess, "run", return_value=done) as run:
+            try:
+                return lease.start("dev-app-abc123", ["pm2", "start"])
+            finally:
+                self.touched = clear.called or run.called
+
+    def test_start_refuses_a_fourth_and_touches_nothing(self):
+        state = Path(self.temp.name) / "portless"
+        state.mkdir()
+        (state / "routes.json").write_text(json.dumps([{"pid": 50, "tailscaleUrl": "https://mini:8443"}]))
+        with patch.dict(os.environ, {"PORTLESS_STATE_DIR": str(state)}):
+            with self.assertRaises(lease.LimitReached) as caught:
+                self.start(self.others(3))
+        self.assertFalse(self.touched)
+        for text in ("NOT STARTED", "limit is 3", "https://mini:8443", "dev-other-2", "Nothing was stopped"):
+            self.assertIn(text, str(caught.exception))
+
+    def test_start_allows_a_third(self):
+        self.assertEqual(self.start(self.others(2)), "token")
+
+    def test_limit_ignores_own_entry_stopped_entries_and_other_pm2_apps(self):
+        own = dict(self.others(1)[0], name="dev-app-abc123")
+        procs = self.others(2) + self.others(2, pid=0) + self.others(2, exe="/bin/bash") + [own]
+        self.assertEqual(self.start(procs), "token")
+
     def test_no_daemon_means_no_processes_and_no_spawn(self):
         with patch.dict(os.environ, {"PM2_HOME": self.temp.name}), patch.object(lease, "pm2") as pm2:
             self.assertEqual(lease.processes(), [])
@@ -181,9 +215,9 @@ class Pm2Tests(unittest.TestCase):
         self.addCleanup(lambda: subprocess.run(["pm2", "kill"], env=env, capture_output=True))
         name = "dev-lease-test-" + os.path.basename(state)[-8:].lower()
         command = "import http.server,os; http.server.HTTPServer(('127.0.0.1',int(os.environ['PORT'])),http.server.SimpleHTTPRequestHandler).serve_forever()"
-        run("pm2", "start", "portless", "--name", name, "--interpreter", "none", "--no-autorestart",
-            "--kill-timeout", "20000", "--", "run", "--name", name, "/usr/bin/python3", "-c", command)
-        token = run(sys.executable, str(lease.HERE), "create", name)
+        token = run(sys.executable, str(lease.HERE), "start", name, "--",
+                    "pm2", "start", "portless", "--name", name, "--interpreter", "none", "--no-autorestart",
+                    "--kill-timeout", "20000", "--", "run", "--name", name, "/usr/bin/python3", "-c", command)
         pid = json.loads(run("pm2", "jlist"))[0]["pid"]
         route = None
         for _ in range(300):  # a cold pm2 + portless start can pass 10s

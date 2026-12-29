@@ -153,6 +153,25 @@ leaked="$(sed -nE 's/^(T3CODE_[A-Z_]*|CLAUDE_PID|CLAUDE_CODE_[A-Z_]*|CLAUDECODE)
 [ -z "$leaked" ] || fail "session env leaked into pm2 start: $leaked"
 grep -q '^KEEP_ME=1$' "$ENV_SEEN" || fail "session env scrub dropped an unrelated var"
 
+# A fourth dev server is refused: exit 3, the running ones listed, no pm2 start.
+cat > "$tmp/bin/pm2" <<'STUB'
+#!/bin/sh
+[ "$1" = jlist ] || { echo "$*" >> "$PM2_CALLS"; exit 0; }
+printf '['
+for i in 1 2 3; do
+  [ "$i" = 1 ] || printf ','
+  printf '{"pm_id":%s,"name":"dev-other-%s","pid":9999%s,"pm2_env":{"created_at":1000,"pm_cwd":"/w","pm_exec_path":"/x/portless","pm_out_log_path":"/nope"}}' "$i" "$i" "$i"
+done
+printf ']'
+STUB
+chmod +x "$tmp/bin/pm2"
+mkdir -p "$tmp/pm2-home"; echo $$ > "$tmp/pm2-home/pm2.pid"
+export PM2_CALLS="$tmp/pm2-calls"
+out="$(cd "$wt_repo" && PM2_HOME="$tmp/pm2-home" "$dev_up" 2>&1)" && rc=0 || rc=$?
+[ "$rc" -eq 3 ] || fail "limit: exit $rc, want 3 ($out)"
+case "$out" in *"NOT STARTED"*dev-other-1*dev-other-3*) ;; *) fail "limit: running servers not listed ($out)" ;; esac
+[ ! -e "$PM2_CALLS" ] || fail "limit: refusal still ran pm2 $(cat "$PM2_CALLS")"
+
 # Reclaim leaves a mid-boot app's mapping alone: backend not listening yet, but a live
 # portless supervisor's route proxies to that port (tailscaleHttpsPort unset, as
 # portless writes it). A mapping with no live owner is still reclaimed.

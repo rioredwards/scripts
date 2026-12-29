@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Owned dev-server leases on pm2 processes. dev-up creates/renews; release TOKEN at task completion.
+"""Owned dev-server leases on pm2 processes. dev-up starts/renews; release TOKEN at task completion.
 
-stop TOKEN stops one owned server; sweep expires leases. install schedules an hourly
+At most 3 dev servers run at once on each Mac. start refuses another (exit 3), lists the
+running ones and stops none of them. stop TOKEN stops one owned server; sweep expires leases. install schedules an hourly
 sweep on the Mini only. Servers dev-up did not start are never adopted or stopped.
 """
 import contextlib
@@ -18,6 +19,7 @@ import time
 import uuid
 
 TTL = 12 * 60 * 60
+LIMIT = 3  # dev servers running at once on this Mac; Rio set it
 HERE = Path(__file__).resolve()
 LABEL = "com.rioredwards.dev-lease"
 LOG = Path.home() / "Library/Logs/dev-lease.log"
@@ -35,6 +37,10 @@ def locked():
     with (directory() / "lock").open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
+
+
+class LimitReached(Exception):
+    pass
 
 
 def path_for(token):
@@ -88,17 +94,65 @@ def process(record):
     return None
 
 
-def create(name):
+def ago(seconds):
+    minutes = int(max(0, seconds) // 60)
+    return "%dh %dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
+
+
+def describe(proc):
+    """What a refused agent needs to choose with: link, age, last log output, checkout, stop command."""
+    env = proc["pm2_env"]
+    routes = Path(os.environ.get("PORTLESS_STATE_DIR", Path.home() / ".portless")) / "routes.json"
+    urls = [r.get("tailscaleUrl") for r in (json.loads(routes.read_text()) if routes.exists() else []) if r["pid"] == proc["pid"]]
+    log = Path(env["pm_out_log_path"])
+    output = "last output %s ago" % ago(time.time() - log.stat().st_mtime) if log.exists() else "no log"
+    token = next((r["id"] for r in records() if (r["pm_id"], r["created"]) == (proc["pm_id"], env["created_at"])), None)
+    return "  %s\n    %s\n    up %s, %s, checkout %s\n    stop: %s" % (
+        proc["name"], (urls and urls[-1]) or "no link yet", ago(time.time() - env["created_at"] / 1000), output,
+        env["pm_cwd"], "dev-lease stop " + token if token else "no lease; inspect it manually")
+
+
+def check_limit(name):
+    """Refuse to start NAME beside LIMIT others. Counts running pm2 processes launched through portless,
+    leased or not; a restart of NAME itself takes no extra place."""
+    others = [p for p in processes() if p.get("pid") and p["name"] != name
+              and os.path.basename(p["pm2_env"]["pm_exec_path"]) == "portless"]
+    if len(others) >= LIMIT:
+        raise LimitReached("\n".join(
+            ["NOT STARTED: %d dev servers are already running on this Mac and Rio's limit is %d. This checkout has no link." % (len(others), LIMIT)]
+            + [describe(p) for p in others]
+            + ["Nothing was stopped. Stop one only if you started it and its link is no longer needed, then rerun dev-up.",
+               "Otherwise tell whoever gave you this task that the limit is full, with the list above. Rio may have any of",
+               "these links open, so he picks. If you are told to stop one, say in your reply which link is now dead.",
+               "Do not start the app another way."]))
+
+
+def start(name, command):
+    """Check the limit, free NAME, run COMMAND (a pm2 start) and lease the result, all under one
+    lock so two agents cannot both take the last place."""
     with locked():
-        matches = [p for p in processes() if p["name"] == name]
-        if len(matches) != 1:
-            raise RuntimeError("expected one pm2 process named %s, found %d" % (name, len(matches)))
-        proc = matches[0]
-        record = {"id": uuid.uuid4().hex, "name": name, "pm_id": proc["pm_id"],
-                  "created": proc["pm2_env"]["created_at"], "cwd": os.getcwd(),
-                  "expires": time.time() + TTL, "shared": False}
-        save(record)
-        return record["id"]
+        check_limit(name)
+        clear_name(name)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=180)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("pm2 start did not finish in 180s; check pm2 ls for a half-started %s" % name)
+        if result.returncode:
+            raise RuntimeError("pm2 start failed: " + (result.stderr or result.stdout).strip()[-1000:])
+        return create(name)
+
+
+def create(name):
+    """Caller holds the lock."""
+    matches = [p for p in processes() if p["name"] == name]
+    if len(matches) != 1:
+        raise RuntimeError("expected one pm2 process named %s, found %d" % (name, len(matches)))
+    proc = matches[0]
+    record = {"id": uuid.uuid4().hex, "name": name, "pm_id": proc["pm_id"],
+              "created": proc["pm2_env"]["created_at"], "cwd": os.getcwd(),
+              "expires": time.time() + TTL, "shared": False}
+    save(record)
+    return record["id"]
 
 
 def lease_for_pid(pid):
@@ -139,19 +193,19 @@ def stop(token, expired_only=False, release=False):
 
 def clear_name(name):
     """Free NAME for a fresh start. A reboot or crash leaves stopped pm2 entries whose lease is
-    gone; those run nothing, so drop them. A running server without a lease is never touched."""
-    with locked():
-        leases = [r for r in records() if r["name"] == name]
-        owned = {(r["pm_id"], r["created"]) for r in leases}
-        found = [p for p in processes() if p["name"] == name]
-        for proc in found:
-            if proc.get("pid") and (proc["pm_id"], proc["pm2_env"]["created_at"]) not in owned:
-                raise RuntimeError("%s is running (pid %s) without an owned lease; inspect it manually" % (name, proc["pid"]))
-        for proc in found:
-            pm2("delete", str(proc["pm_id"]))
-            print("dev-lease: removed %s pm2 entry %s" % ("running" if proc.get("pid") else "stopped", name))
-        for record in leases:
-            path_for(record["id"]).unlink()
+    gone; those run nothing, so drop them. A running server without a lease is never touched.
+    Caller holds the lock."""
+    leases = [r for r in records() if r["name"] == name]
+    owned = {(r["pm_id"], r["created"]) for r in leases}
+    found = [p for p in processes() if p["name"] == name]
+    for proc in found:
+        if proc.get("pid") and (proc["pm_id"], proc["pm2_env"]["created_at"]) not in owned:
+            raise RuntimeError("%s is running (pid %s) without an owned lease; inspect it manually" % (name, proc["pid"]))
+    for proc in found:
+        pm2("delete", str(proc["pm_id"]))
+        print("dev-lease: removed %s pm2 entry %s" % ("running" if proc.get("pid") else "stopped", name), file=sys.stderr)
+    for record in leases:
+        path_for(record["id"]).unlink()
 
 
 def sweep():
@@ -231,8 +285,8 @@ def main(args):
         print(__doc__)
         return 0
     action = args[0]
-    if action == "create":
-        print(create(args[1]))
+    if action == "start":
+        print(start(args[1], args[args.index("--") + 1:]))
     elif action == "renew-pid":
         print(renew_pid(int(args[1])))
     elif action in ("stop", "release"):
@@ -243,8 +297,6 @@ def main(args):
         if not record:
             raise RuntimeError("no owned lease for pid %s; untracked servers need manual inspection" % args[1])
         stop(record["id"])
-    elif action == "clear-name":
-        clear_name(args[1])
     elif action == "sweep":
         sweep()
     elif action == "sweep-all":
@@ -268,5 +320,8 @@ def main(args):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
+    except LimitReached as error:
+        print("dev-lease: %s" % error, file=sys.stderr)
+        sys.exit(3)
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit("dev-lease: " + str(error))
