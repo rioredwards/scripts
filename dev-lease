@@ -102,9 +102,11 @@ def ago(seconds):
 
 
 def route(proc):
-    """portless's route for this server (its link and app port), None while it is still booting."""
+    """portless's route for this server (its link and app port), None while it is still booting.
+    Retired routes are portless's records of dead servers; their pid may since belong to this one."""
     path = Path(os.environ.get("PORTLESS_STATE_DIR", Path.home() / ".portless")) / "routes.json"
-    found = [r for r in (json.loads(path.read_text()) if path.exists() else []) if r["pid"] == proc["pid"]]
+    found = [r for r in (json.loads(path.read_text()) if path.exists() else [])
+             if r["pid"] == proc["pid"] and not r.get("retired")]
     return found[-1] if found else None
 
 

@@ -208,7 +208,8 @@ def pid_alive(pid):
 def routes():
     f = os.path.join(os.environ.get("PORTLESS_STATE_DIR", os.path.expanduser("~/.portless")), "routes.json")
     try:
-        return json.load(open(f))
+        # Retired routes record dead servers; their pid may belong to another process now.
+        return [r for r in json.load(open(f)) if not r.get("retired")]
     except FileNotFoundError:
         return []
 
@@ -249,7 +250,7 @@ else:  # explain: the started app is not on the usual 443, say who holds it
     if held == "absent":
         why = "nothing maps :443 now (it was held while this app started)"
     else:
-        o = owner(443)
+        o = owner(443, held or ())
         who = f"portless app {o['hostname']} (pid {o['pid']})" if o else "a mapping portless did not create"
         state = "alive" if held and any(alive(b) for b in held) else "dead but owned by a live supervisor"
         why = f"held by {who}, backend {held} {state}"

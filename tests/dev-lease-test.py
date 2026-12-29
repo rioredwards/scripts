@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 import tempfile
 import unittest
+import uuid
 from unittest.mock import patch
 
 # Loading an extensionless script would write a stray .pyc beside it.
@@ -186,6 +187,7 @@ class LeaseTests(unittest.TestCase):
         state = Path(self.temp.name) / "portless"
         state.mkdir(exist_ok=True)
         (state / "routes.json").write_text(json.dumps(
+            [{"pid": p["pid"], "port": 1, "tailscaleUrl": "https://dead", "retired": True} for p in procs] +
             [{"pid": p["pid"], "port": 4000 + p["pm_id"], "tailscaleUrl": "https://mini:%d" % (8433 + p["pm_id"])} for p in procs]))
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         with patch.dict(os.environ, {"PORTLESS_STATE_DIR": str(state)}), patch.object(lease, "processes", side_effect=lambda: list(procs)), \
@@ -272,7 +274,7 @@ class Pm2Tests(unittest.TestCase):
         def run(*args):
             return subprocess.check_output(args, env=env, text=True, cwd=state).strip()
         self.addCleanup(lambda: subprocess.run(["pm2", "kill"], env=env, capture_output=True))
-        name = "dev-lease-test-" + os.path.basename(state)[-8:].lower()
+        name = "dev-lease-test-" + uuid.uuid4().hex[:8]
         command = "import http.server,os; http.server.HTTPServer(('127.0.0.1',int(os.environ['PORT'])),http.server.SimpleHTTPRequestHandler).serve_forever()"
         token = run(sys.executable, str(lease.HERE), "start", name, "--",
                     "pm2", "start", "portless", "--name", name, "--interpreter", "none", "--no-autorestart",
