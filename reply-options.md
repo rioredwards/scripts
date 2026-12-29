@@ -112,7 +112,7 @@ prompt quality and the category set are drafts (`SPIKE:` comments mark shortcuts
   `displayName` "Accept"); the other 7 still read "Web Page". Edit with LogiPluginService
   quit, then reopen it.
 - Mouse ring brief (2026-10-23): goal is a ring where Rio sees what each bubble does, ideally
-  the live reply label, before pressing. Rio's rule: one tracer piece he tries before widening.
+  the live reply label, before pressing.
   Live labels need a C# Logi Actions SDK plugin (`GetCommandImage` + `ActionImageChanged`;
   the Node SDK can't change labels). Proven on the MX Creative Keypad, unproven on the ring;
   editing a plugin bubble's icon in Options+ freezes it. Gate: a ~30 min spike with one bubble
