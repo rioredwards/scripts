@@ -134,6 +134,25 @@ got="$(prefix_for "$tmp/codex/a6bc/wt-repo")"
 got="$(prefix_for "$tmp/pr-661-before" mine)"
 [ "$got" = mine ] || fail "caller PORTLESS_PREFIX should win: got '$got'"
 
+# Agent session env never reaches the server: T3 Code kills processes that carry a
+# finished session's tag, so pm2 must start without them.
+cat > "$tmp/bin/pm2" <<'STUB'
+#!/bin/sh
+case "$1" in
+  start) env > "$ENV_SEEN"; exit 1 ;;
+  jlist) echo '[]' ;;
+  *) exit 0 ;;
+esac
+STUB
+chmod +x "$tmp/bin/pm2"
+export ENV_SEEN="$tmp/env-seen"
+(cd "$wt_repo" && T3CODE_CLAUDE_CLI=u T3CODE_THREAD_ID=mcp:x CLAUDE_PID=1 CLAUDE_CODE_SESSION_ID=s CLAUDECODE=1 \
+  KEEP_ME=1 "$dev_up" >"$tmp/env-out" 2>&1) || true
+[ -s "$ENV_SEEN" ] || fail "session env: pm2 start not reached: $(tail -3 "$tmp/env-out")"
+leaked="$(sed -nE 's/^(T3CODE_[A-Z_]*|CLAUDE_PID|CLAUDE_CODE_[A-Z_]*|CLAUDECODE)=.*/\1/p' "$ENV_SEEN" | tr '\n' ' ')"
+[ -z "$leaked" ] || fail "session env leaked into pm2 start: $leaked"
+grep -q '^KEEP_ME=1$' "$ENV_SEEN" || fail "session env scrub dropped an unrelated var"
+
 # Reclaim leaves a mid-boot app's mapping alone: backend not listening yet, but a live
 # portless supervisor's route proxies to that port (tailscaleHttpsPort unset, as
 # portless writes it). A mapping with no live owner is still reclaimed.

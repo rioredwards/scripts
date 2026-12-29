@@ -19,7 +19,7 @@
 # Exit codes: 0 started or already running · 1 server failed or reused server
 # erroring (log tail printed when we started it) · 2 could not even try (no script, no pm2, not a repo).
 # Logs: pm2 logs <name> · list: dev-ls · stop: dev-lease stop <token>
-# Lifetime: a server ends with the agent session that started it, or at lease expiry.
+# Lifetime: a server outlives the agent that started it and stops at lease expiry (12 hours; rerunning dev-up renews it).
 #
 # Agents: this IS the sanctioned dev-server start (RIO_RUN_OK is implied).
 set -euo pipefail
@@ -267,7 +267,16 @@ type -P pm2 >/dev/null || die "pm2 not found on PATH ($PATH). Installed already?
 LOG="${DEV_UP_LOG_DIR:-$HOME/.local/state/dev-up}/$NAME.log"
 mkdir -p "$(dirname "$LOG")"; : > "$LOG"
 find "$(dirname "$LOG")" -name '*.log' -mtime +14 -delete  # bound: drop logs of checkouts unused for 14 days
-started="$(pm2 start portless --name "$NAME" --interpreter none --cwd "$ROOT" --no-autorestart \
+# The server outlives the agent that started it; its lease decides when it stops.
+# T3 Code SIGKILLs every process carrying a finished Claude session's T3CODE_CLAUDE_CLI
+# tag, which also strands the tailnet mapping on a dead port (502).
+# Start pm2 without any agent session env.
+session_env=()
+for k in $(compgen -e); do
+  [[ $k =~ ^(T3CODE_|CLAUDE_CODE_|CLAUDE_AGENT_SDK_|CODEX_COMPANION_|CODEX_THREAD_|CODEX_SESSION_) \
+     || $k == CLAUDE_PID || $k == CLAUDECODE ]] && session_env+=(-u "$k")
+done
+started="$(env ${session_env[@]+"${session_env[@]}"} pm2 start portless --name "$NAME" --interpreter none --cwd "$ROOT" --no-autorestart \
   --kill-timeout 20000 --output "$LOG" --error "$LOG" -- run --tailscale "${CMD[@]}" 2>&1)" \
   || die "pm2 start failed: $(printf '%s' "$started" | tail -5). Fix that, then rerun: dev-up"
 lease="$(/usr/bin/python3 "$LEASE_TOOL" create "$NAME")"
