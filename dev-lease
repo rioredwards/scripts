@@ -333,6 +333,12 @@ def main(args):
         print(__doc__)
         return 0
     action = args[0]
+    # Extra words must not be ignored: "sweep --help" would otherwise sweep.
+    arity = {"renew-pid": 1, "stop": 1, "release": 1, "stop-pid": 1, "sweep": 0, "sweep-all": 0, "install": 0}
+    if action in arity and len(args) - 1 != arity[action]:
+        raise ValueError("%s takes %d argument(s), got: %s" % (action, arity[action], " ".join(args[1:])))
+    if action == "start" and (len(args) < 4 or args[1].startswith("-") or args[2] != "--"):
+        raise ValueError("usage: dev-lease start NAME -- COMMAND...")
     if action == "start":
         print(start(args[1], args[args.index("--") + 1:]))
     elif action == "renew-pid":

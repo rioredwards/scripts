@@ -50,6 +50,27 @@ serve() {  # serve <status>: server with cwd = repo, writes route file for portl
 }
 run() { out="$(cd "$repo" && "$dev_up" 2>&1)" && rc=0 || rc=$?; }
 
+# Unknown arguments fail before anything is listed, started or stopped; --help prints usage.
+cp "$tmp/bin/portless" "$tmp/portless.saved"
+for t in portless pm2; do
+  printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 1\n' "$t" "$tmp/arg-calls" > "$tmp/bin/$t"; chmod +x "$tmp/bin/$t"
+done
+for arg in --list --bogus list ""; do
+  out="$(cd "$repo" && "$dev_up" "$arg" 2>&1)" && rc=0 || rc=$?
+  [ "$rc" -eq 2 ] || fail "argument '$arg': exit $rc, want 2 ($out)"
+  case "$out" in *"unknown argument"*) ;; *) fail "argument '$arg': unclear message ($out)" ;; esac
+done
+out="$(cd "$repo" && "$dev_up" --help 2>&1)" && rc=0 || rc=$?
+[ "$rc" -eq 0 ] || fail "--help: exit $rc ($out)"
+case "$out" in *"dev-up -- <command...>"*) ;; *) fail "--help: no usage ($out)" ;; esac
+[ ! -e "$tmp/arg-calls" ] || fail "arguments reached: $(cat "$tmp/arg-calls")"
+mv "$tmp/portless.saved" "$tmp/bin/portless"; rm "$tmp/bin/pm2"
+dev_ls="$(dirname "$dev_up")/dev-ls"
+for args in "prune extra" "kill 1 2" "one two"; do
+  out="$("$dev_ls" $args 2>&1)" && rc=0 || rc=$?
+  case "$rc $out" in "2 "*"unexpected argument"*) ;; *) fail "dev-ls $args: exit $rc ($out)" ;; esac
+done
+
 serve 200
 run
 [ "$rc" -eq 0 ] || fail "healthy reuse: exit $rc ($out)"

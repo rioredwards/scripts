@@ -44,7 +44,8 @@ for arg in "$@"; do
     -h|--help) sed -n '3,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --all) echo "dev-ls: broad shutdown is disabled; select one owned server" >&2; exit 2 ;;
     -*) echo "dev-ls: unknown option $arg" >&2; exit 2 ;;
-    *) if [ "$ACTION" = "list" ]; then FILTER="$arg"; else TARGET="$arg"; fi ;;
+    *) if [ "$ACTION" = prune ] || [ -n "$FILTER$TARGET" ]; then echo "dev-ls: unexpected argument $arg" >&2; exit 2; fi
+       if [ "$ACTION" = "list" ]; then FILTER="$arg"; else TARGET="$arg"; fi ;;
   esac
 done
 

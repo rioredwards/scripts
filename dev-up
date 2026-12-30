@@ -27,8 +27,13 @@
 # Agents: this IS the sanctioned dev-server start (RIO_RUN_OK is implied).
 set -euo pipefail
 
-if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
-  sed -n '3,27p' "$0"; exit 0
+# Anything unrecognized stops here: a real start can evict another agent's server.
+if (($#)); then
+  case "$1" in
+    --) ;;
+    -h|--help) sed -n '3,27p' "$0"; exit 0 ;;
+    *) printf 'dev-up: unknown argument "%s". Nothing was started or stopped. Usage: dev-up | dev-up -- <command...> | dev-up --help\n' "$1" >&2; exit 2 ;;
+  esac
 fi
 LEASE_TOOL="$(cd "$(dirname "$0")" && pwd)/dev-lease"
 lease=""

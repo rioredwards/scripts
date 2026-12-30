@@ -41,6 +41,16 @@ class LeaseTests(unittest.TestCase):
     def save(self):
         lease.save(self.record)
 
+    def test_extra_or_missing_arguments_do_nothing(self):
+        with patch.object(lease, "sweep") as sweep, patch.object(lease, "stop") as stop, \
+                patch.object(lease, "install") as install, patch.object(lease, "start") as start:
+            for args in (["sweep", "--help"], ["sweep-all", "--list"], ["install", "--help"],
+                         ["stop", "a" * 32, "--list"], ["start", "--help", "--", "true"]):
+                with self.assertRaises(ValueError):
+                    lease.main(args)
+            for action in (sweep, stop, install, start):
+                action.assert_not_called()
+
     def test_create_records_the_named_process(self):
         with patch.object(lease, "processes", return_value=[proc(), proc(pm_id=4, name="other")]):
             token = lease.create("dev-app-abc123")
