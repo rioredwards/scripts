@@ -69,6 +69,7 @@ class RulesTests(unittest.TestCase):
             "test_pr_summaries_keep_the_length_cap_and_override", "test_pr_bodies_require_the_loc_table",
             "test_prepared_pr_body_files", "test_structured_pr_bodies", "test_pr_api_bodies",
             "test_no_draft_pr", "test_repeating_jobs_get_the_day_1000_question",
+            "test_codex_reminders_leave_out_allow",
         }
         batch_response = self._testMethodName in ("test_asks_must_name_step_5", "test_away_bounces_every_question", "test_pr_issue_titles")
         if not delegate and not extra_env and ((kind == "tool" and self._testMethodName not in shell_checks) or batch_response):
@@ -116,6 +117,16 @@ class RulesTests(unittest.TestCase):
         else:
             return subprocess.CompletedProcess([], 0, "", "")
         return subprocess.CompletedProcess([], 0, json.dumps(output, indent=2) + "\n", "")
+
+    def test_codex_reminders_leave_out_allow(self):
+        """Codex rejects `allow` and drops the reminder with it; Claude needs it to skip a permission prompt."""
+        for agent, decision in (("claude", "allow"), ("codex", None)):
+            with self.subTest(agent=agent):
+                result = self.run_hook("tool", {"session_id": "allow-" + agent, "tool_name": "Bash",
+                    "tool_input": {"command": "echo x >> ~/dev/agent-skills/AGENTS.md"}}, agent)
+                out = json.loads(result.stdout)["hookSpecificOutput"]
+                self.assertIn("NUDGE (rule: system-changes-via-skill-bash", out["additionalContext"])
+                self.assertEqual(out.get("permissionDecision"), decision)
 
     def test_no_draft_pr(self):
         body = "Can you review this change?\n\n| Subsystem | Files |\n|---|---:|\n| scripts | 1 |\n"

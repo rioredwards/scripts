@@ -188,15 +188,16 @@ if [ "$KIND" = "tool" ]; then
     fi
     exit 0
   fi
-  # Claude/Codex PreToolUse. `allow` on a remind is deliberate: it suppresses the
-  # permission prompt so the nudge never turns into a question for Rio.
+  # Claude/Codex PreToolUse. `allow` on a Claude remind is deliberate: it suppresses the
+  # permission prompt so the nudge never turns into a question for Rio. Codex rejects
+  # `allow` and drops the whole reminder, so it gets the text alone.
   if [ "$DECISION" = "deny" ]; then
     jq -n --arg r "[rule: $IDS] $MSG" '{hookSpecificOutput:{hookEventName:"PreToolUse",
       permissionDecision:"deny", permissionDecisionReason:$r}}'
   else
-    jq -n --arg c "NUDGE (rule: $IDS; non-blocking, Rio was not asked): $MSG" \
-      '{hookSpecificOutput:{hookEventName:"PreToolUse",
-        permissionDecision:"allow", additionalContext:$c}}'
+    jq -n --arg agent "$AGENT" --arg c "NUDGE (rule: $IDS; non-blocking, Rio was not asked): $MSG" \
+      '{hookSpecificOutput:({hookEventName:"PreToolUse", additionalContext:$c}
+        + if $agent == "codex" then {} else {permissionDecision:"allow"} end)}'
   fi
   exit 0
 fi
