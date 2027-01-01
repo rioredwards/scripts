@@ -72,7 +72,8 @@ block a stop, so it would match rules and let the reply through anyway.
 - **Fails open, loudly.** A broken rule or rules file must never wedge every tool call on the
   machine, so the call goes through. The session gets a `GUARD RULES ARE OFF` warning once per
   context (Rio sees it, the agent is told to pass it on), `hooklog` records it, and Rio's PM inbox
-  gets one line a day per Mac. Not covered: the harness killing the hook at its timeout.
+  gets one line a day per Mac. On Claude, a check that times out or crashes blocks the call
+  (`onFailure: "block"`), except for Read, Edit and Write, so the checker can be repaired.
   One broken pattern stops the whole check, so run `validate.sh` before saving a rule.
 - **No Node.** A `PreToolUse` hook runs on every tool call; a Node cold start is
   ~50ms of that, every time. `sh` + `jq` is ~5ms. The typed-schema benefit Rio

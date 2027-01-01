@@ -885,7 +885,7 @@ class RulesTests(unittest.TestCase):
             for event in events:
                 commands = [h["command"] for group in config["hooks"][event]
                             for h in group["hooks"] if "rules/run.sh" in h.get("command", "")]
-                self.assertEqual(len(commands), 1)
+                self.assertEqual(len(set(commands)), 1)
                 payload = {"hook_event_name": event, "tool_name": "Write",
                            "tool_input": {"content": DASH}, "last_assistant_message": "fallback"}
                 result = subprocess.run(commands[0], shell=True, input=json.dumps(payload),
