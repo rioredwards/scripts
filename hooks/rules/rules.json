@@ -509,7 +509,7 @@
       "on": "tool",
       "match": {
         "tool": "^(Bash|Monitor|exec_command|shell|Write|Edit|MultiEdit|NotebookEdit)$|apply_patch$|^mcp__.*(update_spreadsheet|batch_?update)",
-        "content": "(?s)(?=.*[\"',(]note\\\\?[\"',)])(?=.*(?i:updatecells|batch_?update|update_spreadsheet))|\\.setNotes?\\(|(?:update|insert)_notes?\\("
+        "content": "(?s)\\A(?=.*[\"',(]note\\\\?[\"',)])(?=.*(?i:updatecells|batch_?update|update_spreadsheet))|\\.setNotes?\\(|(?:update|insert)_notes?\\("
       },
       "do": "remind",
       "text": "You're writing a spreadsheet cell note. Read the cell notes guidance in core:present (ref/sheets-copy.md) before editing."
