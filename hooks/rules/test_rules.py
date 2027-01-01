@@ -1682,59 +1682,6 @@ class RulesTests(unittest.TestCase):
                 with self.subTest(quiet=quiet, tool=name):
                     self.assertNotIn('"deny"', self.call(name, data, session=""))
 
-    def test_global_rules_placement_covers_shell_writes(self):
-        python_edit = ("cd ~/.dotfiles && python3 - <<'E'\nimport pathlib\np=pathlib.Path('.agents/AGENTS.md'); s=p.read_text()\n"
-                       "p.write_text(s.replace('a','b'))\nE")
-        blocked = [
-            python_edit,
-            "echo '- x' >> ~/.agents/AGENTS.md",
-            'cat > "$HOME/.claude/CLAUDE.md" <<E\nx\nE',
-            "printf x | tee -a " + self.HOME_X + "/.codex/AGENTS.md",
-            "sed -i '' 's/a/b; c/' ~/.dotfiles/.agents/AGENTS.md",
-            "perl -0pi -e 's/a/b/' ~/.agents/AGENTS.md",
-            "cp /tmp/new.md ~/.dotfiles/.agents/AGENTS.md",
-            "cd ~/dev/agent-skills && echo x >> GLOBAL-AGENTS.md",
-            "cd ~/.dotfiles; echo x >> .agents/AGENTS.md",
-            "python3 -c \"open('" + self.HOME_X + "/.agents/AGENTS.md','a').write('x')\"",
-            "ssh macbook 'echo x >> ~/.agents/AGENTS.md'",
-            "echo RIO_GLOBAL_RULE_OK=1; echo x >> ~/.agents/AGENTS.md",
-            "cd ~/.agents && echo x >> AGENTS.md",
-            "cd ~/.claude && echo x >> CLAUDE.md",
-            "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: ~/.agents/AGENTS.md\n@@\n+- x\n*** End Patch\nEOF",
-            'F=~/.agents/AGENTS.md; echo x >> "$F"',
-            "python3 - <<'E'\np=Path.home()/'.agents/AGENTS.md'\np.write_text('x')\nE",
-            "cd ~/.dotfiles && python3 - <<'E'\np='.agents/AGENTS.md'\nopen(p,'w').write('x')\nE",
-            "echo x | tee --append ~/.agents/AGENTS.md",
-            "sed --in-place 's/a/b/' ~/.agents/AGENTS.md",
-            "cp /tmp/new.md ~/.agents/AGENTS.md 2>/dev/null",
-            'echo x >> "$HOME"/.agents/AGENTS.md',
-            "echo x >| ~/.agents/AGENTS.md",
-        ]
-        allowed = [
-            "RIO_GLOBAL_RULE_OK=1 " + blocked[1],
-            python_edit.replace("&& python3", "&& RIO_GLOBAL_RULE_OK=1 python3"),
-            "cat ~/.agents/AGENTS.md",
-            "grep -n Vercel ~/.agents/AGENTS.md > /tmp/out",
-            "wc -w ~/.agents/AGENTS.md 2>/dev/null; echo x > /tmp/y",
-            "cp ~/.agents/AGENTS.md /tmp/backup.md",
-            "sed -n 1,20p ~/.agents/AGENTS.md",
-            "cd ~/.dotfiles && git commit -m 'trim' .agents/AGENTS.md && git push",
-            "cat > /tmp/report.md <<E\nThe rule in `~/.agents/AGENTS.md` was removed.\nE",
-            "cd ~/dev/app && echo x >> .claude/CLAUDE.md",
-            "echo x >> ~/dev/app/AGENTS.md",
-            "python3 -c \"import sys; t=open('/Users/x/.agents/AGENTS.md').read(); sys.stdout.write(t)\"",
-            'git commit -m "Block writes like echo x >> ~/.agents/AGENTS.md"',
-            "gh issue create --title t --body 'agents ran cp new.md ~/.agents/AGENTS.md'",
-            "rg -n '>> ~/.agents/AGENTS.md' ~/scripts",
-            "git -C ~/.dotfiles checkout HEAD~1 -- .agents/AGENTS.md",
-        ]
-        for agent, tool, key in (("claude", "Bash", "command"), ("codex", "exec_command", "cmd")):
-            for commands, denied in ((blocked, True), (allowed, False)):
-                for command in commands:
-                    with self.subTest(agent=agent, command=command):
-                        out = self.run_hook("tool", {"tool_name": tool, "tool_input": {key: command}}, agent).stdout
-                        self.assertEqual("the global rules file loads" in out, denied)
-
     # --- once per context, match.path, instruction files (hook engine tracer) ---
 
     HOME_X = "/Users/x"

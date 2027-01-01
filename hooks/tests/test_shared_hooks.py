@@ -366,6 +366,67 @@ class SharedHooks(unittest.TestCase):
         self.assertEqual(claude - claude_only, codex - codex_only)
 
 
+class GlobalRulesChanged(unittest.TestCase):
+    """The real hook against a throwaway rules file; the writes really run."""
+    OLD = '# Rules\n- keep this\n- and this\n'
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.file = self.home / '.dotfiles/.agents/AGENTS.md'
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text(self.OLD)
+        (self.home / '.agents').symlink_to('.dotfiles/.agents')
+        self.hook('true')  # first run only records the file
+
+    def hook(self, command, tool='Bash', key='command'):
+        r = subprocess.run(['sh', str(ROOT / 'hooks/global-rules-changed.sh')], text=True, capture_output=True, timeout=15,
+                           input=json.dumps({'tool_name': tool, 'tool_input': {key: command}}),
+                           env={**os.environ, 'HOME': str(self.home)})
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        return json.loads(r.stdout)['hookSpecificOutput']['additionalContext'] if r.stdout else ''
+
+    def run_then_hook(self, command, **kw):
+        subprocess.run(['bash', '-c', command], check=True, cwd=self.home, env={**os.environ, 'HOME': str(self.home)})
+        return self.hook(command, **kw)
+
+    def test_any_shell_write_that_adds_a_line_is_reported_once(self):
+        (self.home / 'job.py').write_text("import os\nopen(os.path.expanduser('~/.agents/') + 'AGENTS' + '.md', 'a').write('- new\\n')\n")
+        writes = [
+            "echo '- new' >> ~/.agents/AGENTS.md",
+            'cat >> "$HOME/.dotfiles/.agents/AGENTS.md" <<E\n- new\nE',
+            "echo '- new' | tee -a ~/.agents/AGENTS.md",
+            "perl -0pi -e 's/- and/- new\\n- and/' ~/.dotfiles/.agents/AGENTS.md",
+            "{ cat ~/.agents/AGENTS.md; echo '- new'; } > n && mv n ~/.agents/AGENTS.md",
+            "cd ~/.agents && D=AGENTS && echo '- new' >> $D.md",
+            "python3 job.py",  # a script file with a path built at run time
+        ]
+        for tool, key in (('Bash', 'command'), ('exec_command', 'cmd')):
+            for command in writes:
+                with self.subTest(tool=tool, command=command):
+                    self.file.write_text(self.OLD)
+                    self.hook('true')
+                    out = self.run_then_hook(command, tool=tool, key=key)
+                    self.assertIn('just gained these lines:\n- new\n\n', out)
+                    self.assertEqual(self.hook('ls'), '')
+
+    def test_quiet_when_nothing_was_added_or_rio_asked(self):
+        for command in ("RIO_GLOBAL_RULE_OK=1 sh -c 'echo \"- asked\" >> ~/.agents/AGENTS.md'",
+                        "sed -i.bak '/and this/d' ~/.dotfiles/.agents/AGENTS.md",
+                        "echo 'echo x >> ~/.agents/AGENTS.md' > note.md",
+                        "cp ~/.agents/AGENTS.md draft.md && echo '- new' >> draft.md"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_then_hook(command), '')
+                self.assertEqual(self.hook('ls'), '')
+
+    def test_a_missing_file_keeps_the_last_copy(self):
+        self.file.unlink()
+        self.assertEqual(self.hook('ls'), '')
+        self.file.write_text(self.OLD + '- new\n')
+        self.assertIn('- new', self.hook('ls'))
+
+
 class HookLog(unittest.TestCase):
     def test_stats_skip_sessionless_rows_and_the_log_records_the_agent(self):
         with tempfile.TemporaryDirectory() as d:

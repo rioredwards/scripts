@@ -106,12 +106,18 @@ Claude subagent registration follows [the hook reference](https://code.claude.co
 
 ## Global rules file
 
-`global-rules-placement` denies any edit that adds text to the global `AGENTS.md` (all its installed
-paths and the `GLOBAL-AGENTS.md` link); `global-rules-placement-shell` does the same for shell writes.
-A deletion passes as an Edit with an empty `new_string` or a patch with no added lines. `RIO_GLOBAL_RULE_OK=1 ` before a shell write is the
-way through when Rio asked for the rule or the edit only shortens, corrects or moves out text; his
-words go in the commit message. The prefix is the agent's own claim, not proof. Not seen: a
-script file run later, or a relative path from a shell already in the folder. Ledger: L-0002.
+`global-rules-placement` denies any edit-tool call that adds text to the global `AGENTS.md` (all its
+installed paths and the `GLOBAL-AGENTS.md` link). A deletion passes as an Edit with an empty
+`new_string` or a patch with no added lines. When Rio asked for the rule, or the edit only shortens,
+corrects or moves out text, write it from the shell with `RIO_GLOBAL_RULE_OK=1 ` before the command;
+his words go in the commit message. The prefix is the agent's own claim, not proof.
+
+`../global-rules-changed.sh` covers the shell. After each shell command it compares the file with the
+copy this Mac saw last, and shows the agent any new lines unless the command carries the prefix. It
+reports after the write and cannot prevent it. It cannot tell which session wrote a line, so the notice
+says to leave the file alone if it was not yours. An approved edit on one Mac gives one such notice on
+the other. Not seen: a write that replaces an installed link, such as `~/.claude/CLAUDE.md`, with its own file.
+Ledger: L-0002.
 
 ## Subagent models
 
