@@ -838,15 +838,15 @@ class RulesTests(unittest.TestCase):
             "echo x > /dev/null; ls ~/scripts/hooks/rules/",
         ]
         writes = [
-            ("echo x > ~/dev/agent-skills/LEDGER.md", "utils:grumbo"),
-            ("printf x > ~/scripts/hooks/rules/rules.json 2>/dev/null", "utils:grumbo"),
+            ("echo x > ~/dev/agent-skills/LEDGER.md", "agent-skills/AGENTS.md"),
+            ("printf x > ~/scripts/hooks/rules/rules.json 2>/dev/null", "agent-skills/AGENTS.md"),
             ("echo " + home + "dev > notes.txt", "hardcoded home"),
-            ("echo x >/dev/null_other; cat ~/dev/agent-skills/f", "utils:grumbo"),
+            ("echo x >/dev/null_other; cat ~/dev/agent-skills/f", "agent-skills/AGENTS.md"),
         ]
         for cmd in reads:
             with self.subTest(read=cmd):
                 out = self.run_hook("tool", {"tool_name": "Bash", "tool_input": {"command": cmd}}).stdout
-                self.assertNotIn("utils:grumbo", out)
+                self.assertNotIn("agent-skills/AGENTS.md", out)
                 self.assertNotIn("hardcoded home", out)
         for cmd, expected in writes:
             with self.subTest(write=cmd):
@@ -1383,10 +1383,10 @@ class RulesTests(unittest.TestCase):
         for cmd in cmds:
             with self.subTest(cmd=cmd):
                 out = self.run_hook("tool", {"tool_name": "Bash", "tool_input": {"command": cmd}})
-                self.assertNotIn("utils:grumbo", out.stdout)
+                self.assertNotIn("agent-skills/AGENTS.md", out.stdout)
         real = "cat > ~/dev/agent-skills/x.md <<EOF\nhi\nEOF"
         out = self.run_hook("tool", {"tool_name": "Bash", "tool_input": {"command": real}})
-        self.assertIn("utils:grumbo", out.stdout)
+        self.assertIn("agent-skills/AGENTS.md", out.stdout)
 
     def test_piped_pytest_only_blocks_full_runs(self):
         """A piped full suite is denied; a piped single test file is a focused run."""
@@ -1463,12 +1463,13 @@ class RulesTests(unittest.TestCase):
                 self.assertNotIn("Read the cell notes guidance in core:present (ref/sheets-copy.md) before editing.", out.stdout)
 
     def test_system_edits_route_to_system_skill(self):
-        """Edit/Write into Rio's system files get the utils:grumbo nudge; other paths do not."""
+        """Edit/Write into Rio's system files get the overhaul nudge; other paths do not."""
         hit = [
             ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"}),
             ("Write", {"file_path": "/Users/x/.dotfiles/.claude/agents/x.md", "content": "hi"}),
             ("Edit", {"file_path": "/Users/x/scripts/hooks/rules/rules.json", "old_string": "a", "new_string": "b"}),
             ("Edit", {"file_path": "/Users/x/.dotfiles/MACHINE_SETUP.md", "old_string": "a", "new_string": "b"}),
+            ("Edit", {"file_path": "/Users/x/scripts/hooks/retro-loop.sh", "old_string": "a", "new_string": "b"}),
         ]
         scratch = "/private/tmp/claude-501/-Users-x-dev-agent-skills/sess/scratchpad/notes.md"
         miss = [
@@ -1479,11 +1480,11 @@ class RulesTests(unittest.TestCase):
         for tool, inp in hit:
             with self.subTest(hit=inp):
                 out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp})
-                self.assertIn("utils:grumbo", out.stdout)
+                self.assertIn("agent-skills/AGENTS.md", out.stdout)
         for tool, inp in miss:
             with self.subTest(miss=inp):
                 out = self.run_hook("tool", {"tool_name": tool, "tool_input": inp})
-                self.assertNotIn("utils:grumbo", out.stdout)
+                self.assertNotIn("agent-skills/AGENTS.md", out.stdout)
 
     def test_system_search_heading_arrow_is_not_redirect(self):
         reads = 'cd ~/dev/agent-skills/plugins && echo "== refs from core skills (file -> target)"; grep -r pattern core/skills'
@@ -1508,11 +1509,11 @@ class RulesTests(unittest.TestCase):
         for cmd in hit:
             with self.subTest(hit=cmd):
                 out = self.run_hook("tool", {"tool_name": "Bash", "tool_input": {"command": cmd}})
-                self.assertIn("utils:grumbo", out.stdout)
+                self.assertIn("agent-skills/AGENTS.md", out.stdout)
         for cmd in miss:
             with self.subTest(miss=cmd):
                 out = self.run_hook("tool", {"tool_name": "Bash", "tool_input": {"command": cmd}})
-                self.assertNotIn("utils:grumbo", out.stdout)
+                self.assertNotIn("agent-skills/AGENTS.md", out.stdout)
 
     def test_subagent_skill_line(self):
         """Subagent briefs must say which skill to load (or none); web lookups are exempt."""
@@ -1773,19 +1774,19 @@ class RulesTests(unittest.TestCase):
 
     def test_reminders_fire_once_per_context(self):
         edit = ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
-        self.assertIn("utils:grumbo", self.call(*edit))
+        self.assertIn("agent-skills/AGENTS.md", self.call(*edit))
         self.assertEqual(self.call(*edit), "")  # (a) second identical call is quiet
         other = self.call("Edit", {"file_path": "/Users/x/dev/agent-skills/DESIGN.md", "old_string": "a", "new_string": "b"})
         self.assertEqual(other, "")  # same session, same rule
-        self.assertIn("utils:grumbo", self.call(*edit, session="s2"))  # another session
-        self.assertIn("utils:grumbo", self.call(*edit, agent_id="sub1"))  # (c) a subagent has its own context
+        self.assertIn("agent-skills/AGENTS.md", self.call(*edit, session="s2"))  # another session
+        self.assertIn("agent-skills/AGENTS.md", self.call(*edit, agent_id="sub1"))  # (c) a subagent has its own context
         self.assertEqual(self.call(*edit, agent_id="sub1"), "")
-        self.assertIn("utils:grumbo", self.call(*edit, agent="codex", session="s3"))
+        self.assertIn("agent-skills/AGENTS.md", self.call(*edit, agent="codex", session="s3"))
         self.assertEqual(self.call(*edit, agent="codex", session="s3"), "")
 
     def test_a_new_reminder_still_shows_when_an_old_one_is_marked(self):
         system = self.call("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
-        self.assertIn("utils:grumbo", system)
+        self.assertIn("agent-skills/AGENTS.md", system)
         self.assertNotIn("earn its keep", system)
         other = self.call("Edit", {"file_path": "/Users/x/dev/app/AGENTS.md", "old_string": "a", "new_string": "b"})
         self.assertIn("earn its keep", other)
@@ -1804,25 +1805,25 @@ class RulesTests(unittest.TestCase):
         edit = ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
         for agent in ("claude", "codex"):
             session = "compact-" + agent
-            self.assertIn("utils:grumbo", self.call(*edit, session=session, agent=agent))
-            self.assertIn("utils:grumbo", self.call(*edit, session=session, agent=agent, agent_id="sub"))
+            self.assertIn("agent-skills/AGENTS.md", self.call(*edit, session=session, agent=agent))
+            self.assertIn("agent-skills/AGENTS.md", self.call(*edit, session=session, agent=agent, agent_id="sub"))
             self.assertEqual(self.call(*edit, session=session, agent=agent), "")
             other = self.call(*edit, session="keep-" + agent, agent=agent)
-            self.assertIn("utils:grumbo", other)
+            self.assertIn("agent-skills/AGENTS.md", other)
             env = dict(os.environ, AGENT_RULES_STATE_DIR=self.state)
             subprocess.run(["bash", str(ROOT.parent / "compact-reanchor.sh")], env=env, text=True, capture_output=True,
                            input=json.dumps({"session_id": session, "hook_event_name": "SessionStart", "source": "compact"}))
-            self.assertIn("utils:grumbo", self.call(*edit, session=session, agent=agent))
-            self.assertIn("utils:grumbo", self.call(*edit, session=session, agent=agent, agent_id="sub"))
+            self.assertIn("agent-skills/AGENTS.md", self.call(*edit, session=session, agent=agent))
+            self.assertIn("agent-skills/AGENTS.md", self.call(*edit, session=session, agent=agent, agent_id="sub"))
             self.assertEqual(self.call(*edit, session="keep-" + agent, agent=agent), "")  # other sessions untouched
 
     def test_compaction_clears_markers_for_delegates_too(self):
         edit = ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
-        self.assertIn("utils:grumbo", self.call(*edit, session="deleg"))
+        self.assertIn("agent-skills/AGENTS.md", self.call(*edit, session="deleg"))
         subprocess.run(["bash", str(ROOT.parent / "compact-reanchor.sh")], text=True, capture_output=True,
                        env=dict(os.environ, AGENT_RULES_STATE_DIR=self.state, AGENT_DELEGATE="1"),
                        input=json.dumps({"session_id": "deleg"}))
-        self.assertIn("utils:grumbo", self.call(*edit, session="deleg"))
+        self.assertIn("agent-skills/AGENTS.md", self.call(*edit, session="deleg"))
 
     def test_marker_problems_fire_anyway(self):
         edit = ("Edit", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md", "old_string": "a", "new_string": "b"})
@@ -1830,10 +1831,10 @@ class RulesTests(unittest.TestCase):
         not_a_dir.write_text("x")
         for state in ("/dev/null/nope", str(not_a_dir)):
             for _ in range(2):
-                self.assertIn("utils:grumbo", self.call(*edit, AGENT_RULES_STATE_DIR=state))
+                self.assertIn("agent-skills/AGENTS.md", self.call(*edit, AGENT_RULES_STATE_DIR=state))
         for session in ("", "bad/id", "has space"):  # no usable id: no memory
             for _ in range(2):
-                self.assertIn("utils:grumbo", self.call(*edit, session=session))
+                self.assertIn("agent-skills/AGENTS.md", self.call(*edit, session=session))
 
     def test_stop_rules_are_not_once_per_context(self):
         payload = {"last_assistant_message": "Done. I added a fallback so it never fails.", "session_id": "s1"}
@@ -1844,7 +1845,7 @@ class RulesTests(unittest.TestCase):
 
     PATH_RULES = (
         # (rule text marker, tool-agnostic target path, quiet path, extra content for the write)
-        ("utils:grumbo", "/Users/x/dev/agent-skills/plugins/a/SKILL.md", "/Users/x/dev/app/src/a.ts", "+x"),
+        ("agent-skills/AGENTS.md", "/Users/x/dev/agent-skills/plugins/a/SKILL.md", "/Users/x/dev/app/src/a.ts", "+x"),
         ("run it once the way he would", "/Users/x/scripts/foo", "/Users/x/dev/app/src/a.ts", "+x"),
         ("hardcoded home path", "/Users/x/dev/app/a.ts", None, "+path = '/Users/rioredwards/x'"),
         ("hand-drawn SVG", "/Users/x/dev/app/logo.html", None, "+<svg viewBox='0 0 1 1'></svg>"),
@@ -1868,7 +1869,7 @@ class RulesTests(unittest.TestCase):
         read = ("Read", {"file_path": "/Users/x/dev/agent-skills/LEDGER.md"})
         self.assertEqual(self.call(*read, session=""), "")
         shell = ("Bash", {"command": "cat /Users/x/dev/agent-skills/LEDGER.md"})
-        self.assertNotIn("utils:grumbo", self.call(*shell, session=""))
+        self.assertNotIn("agent-skills/AGENTS.md", self.call(*shell, session=""))
         # Removing a hardcoded home path or hand-drawn svg is not writing one, in any Codex shape.
         for marker, removed in (("hardcoded home path", "p = '/Users/rioredwards/x'"), ("hand-drawn SVG", "<svg></svg>")):
             for name, data in self.shapes("apply_patch", "/Users/x/dev/app/a.ts", added="+ok", removed=removed):
@@ -1885,7 +1886,7 @@ class RulesTests(unittest.TestCase):
         patch = ("*** Begin Patch\n*** Update File: /Users/x/dev/app/a.ts\n@@\n+x\n"
                  "*** Add File: /Users/x/dev/agent-skills/n.md\n+y\n*** Delete File: /Users/x/dev/app/old.ts\n"
                  "*** Update File: /Users/x/dev/app/b.ts\n*** Move to: /Users/x/dev/agent-skills/c.ts\n*** End Patch")
-        self.assertIn("utils:grumbo", self.call("apply_patch", {"command": patch}, session=""))
+        self.assertIn("agent-skills/AGENTS.md", self.call("apply_patch", {"command": patch}, session=""))
         patch2 = "*** Begin Patch\n*** Update File: /Users/x/dev/app/b.ts\n*** Move to: /Users/x/dev/app/AGENTS.md\n*** End Patch"
         self.assertIn("earn its keep", self.call("apply_patch", patch2, session=""))
 

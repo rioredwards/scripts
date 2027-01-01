@@ -155,20 +155,20 @@
       "id": "system-changes-via-skill",
       "on": "tool",
       "match": {
-        "path": "((^|[^[:alnum:]_.-])(agent-skills|\\.dotfiles)/|hooks/rules/|\\.agents/AGENTS\\.md)"
+        "path": "((^|[^[:alnum:]_.-])(agent-skills|\\.dotfiles)/|(scripts/hooks|hooks/rules)/|\\.agents/AGENTS\\.md)"
       },
       "do": "remind",
-      "text": "You are editing Rio's agentic system (skills, ledger, hooks, agent rules, dotfiles). All system changes go through the `utils:grumbo` skill, invoke it FIRST if you haven't since this session started or was last compacted (compaction drops its rules): it records intent in LEDGER.md, finds prior art, and owns publish + verify across both Macs."
+      "text": "Rio is overhauling his agent system (skills, hooks, global rules), and this is part of it. Before you change anything, read `~/dev/agent-skills/AGENTS.md`: what the overhaul is for, how changes get his yes, what is switched off, and where a change belongs."
     },
     {
       "id": "system-changes-via-skill-bash",
       "on": "tool",
       "match": {
         "tool": "^Bash$",
-        "input": "(?s)^(?=.*((^|[^[:alnum:]_.-])agent-skills/|(^|[^[:alnum:]_.-])\\.dotfiles([/;&[:space:]]|$)|hooks/rules([/;&[:space:]]|$)|\\.agents/AGENTS\\.md)).*(<<|>>|sed[[:space:]]+-i|mv[[:space:]]|ln[[:space:]]|jq[^|;&]*>|(echo|printf)([^|>;&]|->)*(?<!-)>(?![[:space:]]*/dev/null([^[:alnum:]_./-]|$)))"
+        "input": "(?s)^(?=.*((^|[^[:alnum:]_.-])agent-skills/|(^|[^[:alnum:]_.-])\\.dotfiles([/;&[:space:]]|$)|(scripts/hooks|hooks/rules)([/;&[:space:]]|$)|\\.agents/AGENTS\\.md)).*(<<|>>|sed[[:space:]]+-i|mv[[:space:]]|ln[[:space:]]|jq[^|;&]*>|(echo|printf)([^|>;&]|->)*(?<!-)>(?![[:space:]]*/dev/null([^[:alnum:]_./-]|$)))"
       },
       "do": "remind",
-      "text": "This shell command writes into Rio's agentic system (skills, ledger, hooks, agent rules, dotfiles). All system changes go through the `utils:grumbo` skill, invoke it FIRST if you haven't since this session started or was last compacted (compaction drops its rules)."
+      "text": "Rio is overhauling his agent system (skills, hooks, global rules), and this is part of it. Before you change anything, read `~/dev/agent-skills/AGENTS.md`: what the overhaul is for, how changes get his yes, what is switched off, and where a change belongs."
     },
     {
       "id": "subagent-model-size",
@@ -200,7 +200,7 @@
       },
       "unless": "^(?![\\s\\S]*\"new_string\":\"[^\"])[\\s\\S]*\"new_string\":\"\"",
       "do": "deny",
-      "text": "BLOCKED: the global rules file loads into every session, so a line belongs here only when Rio's own words ask for a global rule. A remark, a correction or \"for future reference\" is not that: wanting something remembered does not make it global. First decide whether anything needs to change at all, then use the narrowest home that fits: ~/dev/agent-skills/plugins/utils/skills/grumbo/ref/implementation-routes.md, \"Decide whether to change anything\". Do not ask Rio just to get past this. If he did ask for it, or this only shortens, corrects or moves out existing text, write it from the shell with `RIO_GLOBAL_RULE_OK=1 ` before the writing command, and quote his words and their session in the commit message. To only delete, use the edit tool with an empty new_string, or a patch with no added lines. This is an automated gate, not a denial from Rio."
+      "text": "BLOCKED: the global rules file loads into every session, so a line belongs here only when Rio's own words ask for a global rule. A remark, a correction or \"for future reference\" is not that: wanting something remembered does not make it global. First decide whether anything needs to change at all, then use the narrowest home that fits: ~/dev/agent-skills/AGENTS.md, \"Where a change belongs\". Do not ask Rio just to get past this. If he did ask for it, or this only shortens, corrects or moves out existing text, write it from the shell with `RIO_GLOBAL_RULE_OK=1 ` before the writing command, and quote his words and their session in the commit message. To only delete, use the edit tool with an empty new_string, or a patch with no added lines. This is an automated gate, not a denial from Rio."
     },
     {
       "id": "global-rules-placement-shell",
@@ -211,7 +211,7 @@
       },
       "unless": "(?:^|[\\n;&|(\\x27\\\"])\\s*RIO_GLOBAL_RULE_OK=1 |\\A\\s*(?:cd\\s+\\S+\\s*&&\\s*)?(?:git\\s+commit|gh|rg|grep)\\s(?:\\x27[^\\x27]*\\x27|\"[^\"]*\"|[^;&|<>\\x27\"\\n])*\\z",
       "do": "deny",
-      "text": "BLOCKED: the global rules file loads into every session, so a line belongs here only when Rio's own words ask for a global rule. A remark, a correction or \"for future reference\" is not that: wanting something remembered does not make it global. First decide whether anything needs to change at all, then use the narrowest home that fits: ~/dev/agent-skills/plugins/utils/skills/grumbo/ref/implementation-routes.md, \"Decide whether to change anything\". Do not ask Rio just to get past this. If he did ask for it, or this only shortens, corrects or moves out existing text, write it from the shell with `RIO_GLOBAL_RULE_OK=1 ` before the writing command, and quote his words and their session in the commit message. To only delete, use the edit tool with an empty new_string, or a patch with no added lines. Only writing other text that names the file? Use the file tools. This is an automated gate, not a denial from Rio."
+      "text": "BLOCKED: the global rules file loads into every session, so a line belongs here only when Rio's own words ask for a global rule. A remark, a correction or \"for future reference\" is not that: wanting something remembered does not make it global. First decide whether anything needs to change at all, then use the narrowest home that fits: ~/dev/agent-skills/AGENTS.md, \"Where a change belongs\". Do not ask Rio just to get past this. If he did ask for it, or this only shortens, corrects or moves out existing text, write it from the shell with `RIO_GLOBAL_RULE_OK=1 ` before the writing command, and quote his words and their session in the commit message. To only delete, use the edit tool with an empty new_string, or a patch with no added lines. Only writing other text that names the file? Use the file tools. This is an automated gate, not a denial from Rio."
     },
     {
       "id": "trial-needs-review-date",
