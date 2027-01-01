@@ -9,19 +9,24 @@ scripts_root="${SCRIPTS:-$HOME/scripts}"
 log_dir="$HOME/.cache/note-on-turn"
 mkdir -p "$log_dir"
 
+# T3 Code kills a session's whole process group when it closes the session, often
+# seconds after the turn ends. Work that must finish runs in its own session, where
+# that kill cannot reach it.
+detach() { /usr/bin/perl -MPOSIX=setsid -e 'exit if fork; setsid; exec @ARGV or die "exec $ARGV[0]: $!\n"' -- "$@"; }
+
 # Index first, before anything below can exit. Every agent turn, including
 # subagents, delegates and empty replies, is the one automatic trigger that
 # keeps the agent-sessions index fresh (agent-sessions#13). It updates only the
 # session that ended. Detached with its own stdio so the hook never waits on it.
-"$HOME/dev/agent-sessions/bin/index-session" \
+detach "$HOME/dev/agent-sessions/bin/index-session" \
   "${HOOK_AGENT:-}" "${HOOK_SESSION_ID:-}" "${HOOK_TRANSCRIPT_PATH:-}" \
-  </dev/null >>"$log_dir/index-session.log" 2>&1 &
+  </dev/null >>"$log_dir/index-session.log" 2>&1
 
 # Ship this turn's ~/dev/agent-skills edits to both Macs (subagent turns too).
 # Detached; it logs to ~/.cache/agent-skills-publish and alerts the PM inbox.
-"$scripts_root/hooks/turn-end/agent-skills-publish" \
+detach "$scripts_root/hooks/turn-end/agent-skills-publish" \
   "${HOOK_AGENT:-}" "${HOOK_SESSION_ID:-}" "${HOOK_TRANSCRIPT_PATH:-}" \
-  </dev/null >/dev/null 2>&1 &
+  </dev/null >/dev/null 2>&1
 
 # Load agent-hooks profile (AGENT_SPEAK, etc.). Env vars already set win over profile.
 # shellcheck source=/dev/null
