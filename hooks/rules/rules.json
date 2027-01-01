@@ -228,10 +228,10 @@
       "id": "instruction-file-reminder",
       "on": "tool",
       "match": {
-        "path": "(?:^|/)(?:(?:(?:AGENTS|CLAUDE|SKILL|GEMINI|HARD_RULES|GOALS|GARDEN|PLAYBOOK|DOC_STYLE)(?:\\.local)?\\.md|\\.cursorrules)$|(?:\\.agents|\\.claude|\\.codex|\\.cursor)/(?:agents|commands|rules|prompts)/.+\\.mdc?$|skills/.+/refs?/.+\\.md$|skills/.+/references/.+\\.md$|agent-skills/automations/[^/]+\\.md$|\\.claude/projects/[^/]+/memory/[^/]+\\.md$|\\.codex/automations/[^/]+/(?:automation\\.toml|memory\\.md)$)"
+        "path": "(?:^|/)(?:(?:(?:AGENTS|CLAUDE|SKILL|GEMINI|HARD_RULES|GOALS|GARDEN|PLAYBOOK|DOC_STYLE)(?:\\.local)?\\.md|\\.cursorrules)$|(?:\\.agents|\\.claude|\\.codex|\\.cursor)/(?:agents|commands|rules|prompts)/.+\\.mdc?$|skills/.+/refs?/.+\\.md$|skills/.+/references/.+\\.md$|agent-skills/automations/[^/]+\\.md$|agent-skills/README\\.md$|\\.claude/projects/[^/]+/memory/[^/]+\\.md$|\\.codex/automations/[^/]+/(?:automation\\.toml|memory\\.md)$)"
       },
       "do": "remind",
-      "text": "Agent instruction file: every line must earn its keep. The next reader has no history. When something changes, delete what is obsolete instead of adding a rule against it. First check that anything needs to change: a remark or a one-off fixes the work, not the rules. Then scope the rule to the cases that need it, in the narrowest file that reaches them."
+      "text": "Agent instruction file: every line must earn its keep. The next reader has no history. When something changes, delete what is obsolete instead of adding a rule against it. First check that anything needs to change: a remark or a one-off fixes the work, not the rules. Then scope the rule to the cases that need it, in the narrowest file that reaches them. Before you add a line, check whether it's already written somewhere else. If it is, change that line or link to it instead of writing it again. Don't write down details that will change, like counts or version numbers. Link to where they're kept."
     },
     {
       "id": "no-editing-plugin-snapshots",

@@ -1917,6 +1917,7 @@ class RulesTests(unittest.TestCase):
         "/Users/x/.claude/agents/front-desk.md", "/Users/x/.claude/commands/ship.md", "/Users/x/.codex/prompts/a.md",
         "/Users/x/.cursor/rules/a.mdc", "/Users/x/.cursorrules", "/Users/x/dev/p/GEMINI.md", "/Users/x/dev/agent-skills/HARD_RULES.md",
         "/Users/x/dev/agent-skills/LEDGER.md-no", "/Users/x/dev/agent-skills/automations/overnight.md",
+        "/Users/x/dev/agent-skills/README.md",
         "/Users/x/.claude/projects/-Users-x/memory/m.md", "/Users/x/.codex/automations/a/automation.toml",
         "/Users/x/dev/project-manager/PLAYBOOK.md", "AGENTS.md", ".claude/skills/x/SKILL.md",
     )
