@@ -123,10 +123,9 @@ Ledger: L-0002.
 
 `subagent-model-size` reminds, never blocks: a Claude `Agent`, Codex `spawn_agent` or T3 Code
 `delegate_task`/`t3_thread_launch`/`create_threads` call that names no model gets Rio's sizing
-rule of thumb (the global rule's Tooling line: tiers, effort, never Fable or Astra). Agent types
+rule of thumb (the global rule's Tooling line: tiers, effort). Agent types
 with a pinned model (investigator, verifier) are exempt; the reviewer has no pin, so its launcher
-names the tier. `subagent-model-ruled-out` adds a one-line reminder when a launch names `fable`
-or `astra`; advice, nothing is blocked. The
+names the tier. The
 rule's `text` is the one copy: `lib/model-size.sh` reads it for `subagent-skill-note.sh`, which
 gives every new subagent the same words. Codex's native `spawn_agent` skips PreToolUse (checked
 2026-12-10, codex-cli 0.176), so a Codex launcher has the global rule only; its subagents still
