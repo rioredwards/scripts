@@ -41,6 +41,7 @@ keyfor | keyfor --list >/dev/null
 macbook-display-toggle | macbook-display-toggle --help
 macbook-wake | MACBOOK_NO_WAKE=1 macbook-wake
 narration-body | narration-body --help
+narration-plain | narration-plain --help
 narration-render | narration-render --help
 path_drift_audit.py | path_drift_audit.py --help
 pr-for-branch | pr-for-branch --help

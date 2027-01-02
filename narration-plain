@@ -1,0 +1,36 @@
+#!/bin/sh
+# narration-plain: an agent's own reply, cleaned up so it can be read aloud as written.
+#
+# stdin:  a short markdown reply.
+# stdout: the same words with the markdown gone: links become their text, file
+#         paths their last part, bare URLs "a link", and lines that end without
+#         punctuation get a period so the voice pauses there.
+#
+# Used by turn-end/dispatch for short desk replies, which skip the `narrate-turn`
+# rewrite. Emoji stay: `narration-render --speech` removes them for the voice, and
+# the phone text keeps them.
+#
+# Fails loud on input that is empty or cleans up to nothing.
+set -eu
+
+case "${1:-}" in
+  -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+
+text="$(perl -CSD -0777 -pe '
+  s/\A\s*---\s*\n\s*\S*\s*Trimmed reply:\s*//;        # the marker on a shortened retry
+  s/!\[[^\]]*\]\([^)]*\)//g;
+  s/\[([^\]]*)\]\([^)]*\)/$1/g;
+  s{<?\bhttps?://[^\s<>)]*[^\s<>).,;:!?]>?}{a link}g;
+  s{(?<![\w/])~?(?:/?[\w.@-]+)?(?:/[\w.@-]+)+/([\w.@-]*\w)}{$1}g;
+  s/~(?=\$?\d)/about /g;
+  s/^[ \t]*(?:[-*_][ \t]*){3,}$//mg;                  # divider lines
+  s/^[ \t]*(?:>[ \t]*)+//mg;
+  s/^[ \t]*(?:#{1,6}|[-*+])[ \t]+//mg;
+  s/[*`]//g;
+  s/(?<=[\w)"\x{201D}%])[ \t]*$/./mg;
+  s/\n{3,}/\n\n/g;
+  s/\A\s+|\s+\z//g;
+')"
+[ -n "$text" ] || { echo "narration-plain: nothing left to read" >&2; exit 3; }
+printf '%s\n' "$text"

@@ -141,13 +141,36 @@ case "$depth" in
      depth="" ;;
 esac
 
+# Rio's desks are the threads named "... Desk]".
+thread_name=""
+case "${HOOK_AGENT:-}" in
+  claude) thread_name="$(grep '^{"type":"custom-title"' "${HOOK_TRANSCRIPT_PATH:-}" | tail -n 1 | jq -r '.customTitle')" ;;
+  codex) thread_name="$(jq -r --arg id "${HOOK_SESSION_ID:-}" 'select(.id == $id) | .thread_name' "$HOME/.codex/session_index.jsonl" | tail -n 1)" ;;
+esac
+is_desk=""
+case "$thread_name" in *"Desk]") is_desk=1 ;; esac
+
 ctx_tmp="$(mktemp)"
 # Adapters that know something narration-context can't (e.g. the ExitPlanMode
 # hook framing a plan as "awaiting approval") pass it through this var. Same
 # -f mechanism as Depth; unset on ordinary turns, so behavior there is
 # unchanged.
 extra_fact="${AGENT_NARRATE_EXTRA_FACT:-}"
-if [ -n "$depth" ] && [ -n "$extra_fact" ]; then
+
+# A desk reply under 100 words is read as written. The rewrite costs 3 to 4 seconds
+# and a short reply gains little from it. Code blocks and tables still get rewritten,
+# because they can't be read aloud.
+read_as_written=""
+if [ -n "$is_desk" ] && [ -z "$depth$extra_fact" ] &&
+   [ "$(printf '%s' "$text" | wc -w)" -lt 100 ] &&
+   ! printf '%s\n' "$text" | grep -qE '^[[:space:]]*(```|\|)'; then
+  read_as_written=1
+fi
+
+# No lead-in on a reply read as written, so its facts stay unsaid for the next clip.
+if [ -n "$read_as_written" ]; then
+  :
+elif [ -n "$depth" ] && [ -n "$extra_fact" ]; then
   "$scripts_root/narration-context" -f "Depth: $depth" -f "$extra_fact" > "$ctx_tmp" 2>>"$log_dir/summarize.err" || true
 elif [ -n "$depth" ]; then
   "$scripts_root/narration-context" -f "Depth: $depth" > "$ctx_tmp" 2>>"$log_dir/summarize.err" || true
@@ -185,7 +208,11 @@ fi
 
 # Writing quality is the entire point of this pipeline, so it runs on a stronger
 # model than the aitt default. Overridable from the agent-hooks profile.
-if [ -z "$fail_stage" ]; then
+if [ -n "$read_as_written" ]; then
+  narration="$(printf '%s' "$text" | "$scripts_root/narration-plain" 2>"$err_tmp")" \
+    || { fail_code=$?; fail_stage="narration-plain"; }
+  mark read-as-written
+elif [ -z "$fail_stage" ]; then
   narration="$(printf '%s' "$transform_input" \
     | LLM_MODEL="${AGENT_NARRATE_MODEL:-sonnet}" "$scripts_root/aitt" narrate-turn 2>"$err_tmp")" \
     || { fail_code=$?; fail_stage="aitt narrate-turn"; }
@@ -332,16 +359,9 @@ case "${degraded:+skip}${AGENT_AUDIO_FILE}" in
     ;;
 esac
 
-# Audio clips are for Rio's desks only, the threads named "... Desk]". Every other
-# session gets no clip; its text and web view are unchanged.
-if [ -n "$audio_wanted" ]; then
-  thread_name=""
-  case "${HOOK_AGENT:-}" in
-    claude) thread_name="$(grep '^{"type":"custom-title"' "${HOOK_TRANSCRIPT_PATH:-}" | tail -n 1 | jq -r '.customTitle')" ;;
-    codex) thread_name="$(jq -r --arg id "${HOOK_SESSION_ID:-}" 'select(.id == $id) | .thread_name' "$HOME/.codex/session_index.jsonl" | tail -n 1)" ;;
-  esac
-  case "$thread_name" in *"Desk]") ;; *) audio_wanted="" ;; esac
-fi
+# Audio clips are for Rio's desks only. Every other session gets no clip; its text and
+# web view are unchanged.
+[ -n "$is_desk" ] || audio_wanted=""
 
 # Pop the turn's summary in a web view window when the webview toggle is on.
 # The page renders the same narration the phone and the audio are made from, so

@@ -49,7 +49,7 @@ Small personal command wrappers and automation helpers. App-sized tools live in 
 - `recap-repo-audio` - spoken re-entry recap for a repo, cached (recon bundle, `aitt`, `grok-tts`).
 - `claude-token-audit.sh` - where Claude Code token and quota burn went, per session, cost-weighted.
 - `icloud-wait-uploaded` - block until iCloud Drive reports a file uploaded; the turn-end phone text waits on it so the clip it names is ready on the phone.
-- `narration-context`, `narration-body`, `narration-title`, `narration-render`, `narration-spoken` - stages of the turn-narration pipeline used by `hooks/turn-end/`.
+- `narration-context`, `narration-body`, `narration-plain`, `narration-title`, `narration-render`, `narration-spoken` - stages of the turn-narration pipeline used by `hooks/turn-end/`.
 - `git-commit-selector.sh` - pick a previous commit message with fzf, ready for `git commit -m`.
 - `git-quicklog.sh` - last two commits with short stats.
 - `tool-check` - daily check (03:20, Mini) that every tool in `tool-inventory` still starts, every test suite passes (~/tools, ~/scripts, and the offline suites of agent-skills, project-manager and app repos listed in `tool-inventory`), every `com.rio*` launchd job last ran fine, and every Desktop scheduled task hit its latest slot with no failed run (its latest, or any in the last 24h). `--inbox` reports to Rio's Day; log in `~/Library/Logs/tool-check/`. A new executable in `~/scripts` or `~/tools/*/` needs a `tool-inventory` line (`name | check command`, `name | syntax`, or `name | skip: reason`) or the check flags it.
