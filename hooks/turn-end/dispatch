@@ -9,10 +9,10 @@ scripts_root="${SCRIPTS:-$HOME/scripts}"
 log_dir="$HOME/.cache/note-on-turn"
 mkdir -p "$log_dir"
 
-# T3 Code kills a session's whole process group when it closes the session, often
-# seconds after the turn ends. Work that must finish runs in its own session, where
-# that kill cannot reach it.
-detach() { /usr/bin/perl -MPOSIX=setsid -e 'exit if fork; setsid; exec @ARGV or die "exec $ARGV[0]: $!\n"' -- "$@"; }
+# When T3 Code closes a session, often within a second of the turn ending, it kills the
+# session's process group and every process carrying its T3CODE_CLAUDE_CLI tag. Work
+# that must finish runs in its own session, without the tag.
+detach() { /usr/bin/env -u T3CODE_CLAUDE_CLI /usr/bin/perl -MPOSIX=setsid -e 'exit if fork; setsid; exec @ARGV or die "exec $ARGV[0]: $!\n"' -- "$@"; }
 
 # Index first, before anything below can exit. Every agent turn, including
 # subagents, delegates and empty replies, is the one automatic trigger that

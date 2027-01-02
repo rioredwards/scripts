@@ -69,14 +69,15 @@ printf 'a reply' | HOOK_AGENT=claude HOOK_SESSION_ID=s4 HOOK_TRANSCRIPT_PATH=/t/
   AGENT_WEBVIEW=off AGENT_TEXT=off sh "$sr/hooks/turn-end/dispatch"
 indexed 4 'claude|s4|/t/s4.jsonl' "normal reply"
 
-# T3 kills the session's process group right after a turn. The publisher (still
-# working) must survive that and finish.
+# T3 kills the session's process group, and anything carrying its T3CODE_CLAUDE_CLI
+# tag, right after a turn. The publisher (still working) must survive and finish.
 cat > "$sr/hooks/turn-end/agent-skills-publish" <<EOF
 #!/bin/sh
+[ -z "\${T3CODE_CLAUDE_CLI:-}" ] || touch "$tmp/tagged"
 touch "$tmp/publish-started"; sleep 1; touch "$tmp/published"
 EOF
 chmod +x "$sr/hooks/turn-end/agent-skills-publish"
-python3 - "$sr/hooks/turn-end/dispatch" "$tmp/publish-started" <<'PY'
+T3CODE_CLAUDE_CLI=tag python3 - "$sr/hooks/turn-end/dispatch" "$tmp/publish-started" <<'PY'
 import os, signal, subprocess, sys, time
 p = subprocess.Popen(["/bin/sh", "-c", 'printf "" | sh "$1"; sleep 30', "x", sys.argv[1]], start_new_session=True)
 for _ in range(50):
@@ -88,5 +89,6 @@ PY
 i=0
 while [ ! -e "$tmp/published" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
 [ -e "$tmp/published" ] || fail "publisher died with the session's process group"
+[ ! -e "$tmp/tagged" ] || fail "publisher still carries T3's kill tag"
 
 echo "PASS turn-end-index-test"
