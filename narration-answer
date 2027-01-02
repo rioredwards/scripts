@@ -15,7 +15,7 @@ case "${1:-}" in
 esac
 
 perl -CSD -Mutf8 -0777 -pe '
-  s/\s+\z/\n/;
+  s/\s*\z/\n/;
   s{^[ \t>*-]*Also:\**[ \t]*([^\n]*)\n\z}{my ($line, @topics) = ($&, split " ", $1); @topics > 11 ? $line : ""}me;
   s/(?:\A|(?<=\n\n))[ \t>*-]*[🚨❓].*?(?=\n\n|\z)//gs;
 '
