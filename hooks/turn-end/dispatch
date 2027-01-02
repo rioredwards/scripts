@@ -132,9 +132,17 @@ trap cleanup EXIT
 # the content deserves), so only tiny, brief and deep are worth a fact. An unknown
 # value is dropped and logged rather than passed through as a fact the model
 # would quietly ignore.
+#
+# as_written_under: a desk reply shorter than this is read as written, since a
+# summary wouldn't be shorter. tiny and brief use the word limits that
+# prompts/narrate-turn.md gives them in ai-text-transform, so change both
+# together. balanced and deep have no word limit and use 100.
+as_written_under=100
 depth="${AGENT_NARRATE_DEPTH:-}"
 case "$depth" in
-  tiny|brief|deep) : ;;
+  tiny) as_written_under=20 ;;
+  brief) as_written_under=50 ;;
+  deep) : ;;
   ''|balanced) depth="" ;;
   *) printf '%s\tignoring AGENT_NARRATE_DEPTH=%s (want tiny|brief|balanced|deep)\n' \
        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$depth" >>"$log_dir/summarize.err"
@@ -157,12 +165,12 @@ ctx_tmp="$(mktemp)"
 # unchanged.
 extra_fact="${AGENT_NARRATE_EXTRA_FACT:-}"
 
-# A desk reply under 100 words is read as written. The rewrite costs 3 to 4 seconds
-# and a short reply gains little from it. Code blocks and tables still get rewritten,
-# because they can't be read aloud.
+# A desk reply already within the summary length is read as written. The rewrite
+# costs 3 to 4 seconds and can't make it much shorter. Code blocks and tables still
+# get rewritten, because they can't be read aloud.
 read_as_written=""
 if [ -n "$is_desk" ] && [ -z "$extra_fact" ] &&
-   [ "$(printf '%s' "$text" | wc -w)" -lt 100 ] &&
+   [ "$(printf '%s' "$text" | wc -w)" -lt "$as_written_under" ] &&
    ! printf '%s\n' "$text" | grep -qE '^[[:space:]]*(```|\|)'; then
   read_as_written=1
 fi

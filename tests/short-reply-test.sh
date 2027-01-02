@@ -1,5 +1,5 @@
 #!/bin/sh
-# A desk reply under 100 words skips the narrate-turn rewrite; everything else keeps it.
+# A desk reply under the depth's word limit skips the narrate-turn rewrite; everything else keeps it.
 # Runs the real turn-end/dispatch against a stubbed scripts_root and a fake HOME.
 set -eu
 
@@ -35,11 +35,15 @@ words() { awk -v n="$1" 'BEGIN { for (i = 1; i <= n; i++) printf "w " }'; }
 
 expect desk '🎉 **Done:** see [the doc](t3-thread://a/b) at ~/dev/x/NOTES.md' 'Done: see the doc at NOTES.md.'
 expect desk "$(printf -- '---\n🔄 Trimmed reply:\n\n- one\n- two')" "$(printf 'one.\ntwo.')"
-expect desk "$(words 100)" rewritten
+for limit in tiny:20 brief:50 balanced:100 deep:100; do
+  printf 'AGENT_NARRATE_DEPTH=%s\n' "${limit%:*}" > "$sr/agent-hooks-env.sh"
+  expect desk "$(words $((${limit#*:} - 1)))" "$(words $((${limit#*:} - 1)) | sed 's/ $/./')"
+  expect desk "$(words "${limit#*:}")" rewritten
+done
 expect desk "$(printf 'Run this:\n```\nls\n```')" rewritten
 expect worker 'Done.' rewritten
 AGENT_NARRATE_EXTRA_FACT='Type: a plan'; export AGENT_NARRATE_EXTRA_FACT
 expect desk 'Short plan.' rewritten
 unset AGENT_NARRATE_EXTRA_FACT
-[ "$(grep -c read-as-written "$HOME/.cache/note-on-turn/perf.log")" -eq 2 ] || { echo "FAIL: marks"; exit 1; }
+[ "$(grep -c read-as-written "$HOME/.cache/note-on-turn/perf.log")" -eq 6 ] || { echo "FAIL: marks"; exit 1; }
 echo PASS
