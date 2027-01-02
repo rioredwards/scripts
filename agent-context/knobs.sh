@@ -41,7 +41,13 @@ fi
 
 # shellcheck source=/dev/null
 . "$root/hooks/lib/reply-cap-lib.sh"
-if cap="$(reply_cap_value)"; then
+if cap="$(reply_cap_value)" && spoken_cap="$(reply_spoken_cap)" && [ "$spoken_cap" -lt "$cap" ]; then
+  echo_cap="Reply cap: $spoken_cap words for your answer. Rio is talking to you through Agent Bar, which reads your reply aloud word for word; he may be away from the screen. Three parts, with a blank line between them:
+1. Anything critical, in a paragraph starting 🚨, and any decision only he can make, in a paragraph starting ❓ with its \`Why you:\`, your pick and the alternatives. Always say these; they do not count toward the cap. Critical means it can't wait until he is back at a screen; name other risks in part 3.
+2. The answer, in plain spoken sentences. No code, tables or lists unless he asks.
+3. Only if you left something out that he may want: a last line of 12 words or fewer naming it, like \`Also: two risks and the ticket list.\` Name real topics, never just \"more details\".
+A hook bounces an answer over the cap, and any reply over $cap."
+elif cap="$(reply_cap_value)"; then
   echo_cap="Reply cap: $cap prose words (fenced code excluded), $SHORT_ASK_CAP when Rio's prompt is $SHORT_ASK_WORDS words or fewer. A hook bounces anything over."
 else
   echo_cap="Reply cap: off. No hook enforcement right now, stay brief anyway."

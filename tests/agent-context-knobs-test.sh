@@ -66,4 +66,29 @@ bounce() {
 want "session cap bounces" "$(bounce s1)" "bounce 100"
 [ -z "$(bounce s2)" ] || fail "machine cap 200 bounced a 150-word reply"
 
+# A message from Agent Bar caps the reply at what gets read aloud as written; an agent's
+# message after it changes nothing, and a typed one puts the normal cap back.
+mkdir -p "$tmp/.t3/userdata"
+t3() { sqlite3 "$tmp/.t3/userdata/statev2.sqlite" "$1"; }
+t3 "CREATE TABLE orchestration_v2_projection_provider_threads (thread_id, payload_json);
+  CREATE TABLE orchestration_v2_projection_messages (message_id, thread_id, role, created_at, payload_json);
+  INSERT INTO orchestration_v2_projection_provider_threads VALUES ('t', '{\"nativeThreadRef\":{\"nativeId\":\"s3\"}}')"
+say() { t3 "INSERT INTO orchestration_v2_projection_messages VALUES ('$1', 't', 'user', '$2', '{\"createdBy\":\"$3\"}')"; }
+echo 'export AGENT_NARRATE_DEPTH=tiny' >> "$AGENT_HOOKS_PROFILE"
+say agent-bar:1 1 user
+want "spoken cap told" "$(hook s3)" "Reply cap: 19 words for your answer. Rio is talking to you through Agent Bar"
+want "spoken cap bounces" "$(bounce s3)" "bounce 19"
+[ -z "$(bounce s2)" ] || fail "spoken cap reached another session"
+say message:2 2 agent
+want "an agent's message keeps the spoken cap" "$(bounce s3)" "bounce 19"
+long="$words"
+words="🚨 $(yes word | head -60 | tr '\n' ' ')\n\nDone.\n\n❓ Which one? Why you: $(yes word | head -40 | tr '\n' ' ')\n\nAlso: two risks and the ticket list."
+[ -z "$(bounce s3)" ] || fail "critical, decision or Also counted"
+words="Done.\n\nAlso: $(yes word | head -30 | tr '\n' ' ')"
+want "a long Also line counts" "$(bounce s3)" "bounce 19"
+words="$long"
+say web-3 3 user
+[ -z "$(bounce s3)" ] || fail "a typed message kept the spoken cap"
+want "normal cap told" "$(hook s3)" "Reply cap: 200 prose words"
+
 echo "agent-context-knobs: ok"

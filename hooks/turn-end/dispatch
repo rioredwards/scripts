@@ -136,7 +136,8 @@ trap cleanup EXIT
 # as_written_under: a desk reply shorter than this is read as written, since a
 # summary wouldn't be shorter. tiny and brief use the word limits that
 # prompts/narrate-turn.md gives them in ai-text-transform, so change both
-# together. balanced and deep have no word limit and use 100.
+# together, and the spoken caps in hooks/lib/reply-cap-lib.sh. balanced and deep
+# have no word limit and use 100.
 as_written_under=100
 depth="${AGENT_NARRATE_DEPTH:-}"
 case "$depth" in
@@ -165,12 +166,13 @@ ctx_tmp="$(mktemp)"
 # unchanged.
 extra_fact="${AGENT_NARRATE_EXTRA_FACT:-}"
 
-# A desk reply already within the summary length is read as written. The rewrite
+# A desk reply already within the summary length is read as written. Critical paragraphs,
+# decisions and the `Also:` line don't count (narration-answer), so they are never cut. The rewrite
 # costs 3 to 4 seconds and can't make it much shorter. Code blocks and tables still
 # get rewritten, because they can't be read aloud.
 read_as_written=""
 if [ -n "$is_desk" ] && [ -z "$extra_fact" ] &&
-   [ "$(printf '%s' "$text" | wc -w)" -lt "$as_written_under" ] &&
+   [ "$(printf '%s' "$text" | "$scripts_root/narration-plain" | "$scripts_root/narration-answer" | wc -w)" -lt "$as_written_under" ] &&
    ! printf '%s\n' "$text" | grep -qE '^[[:space:]]*(```|\|)'; then
   read_as_written=1
 fi

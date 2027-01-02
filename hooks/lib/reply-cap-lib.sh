@@ -126,6 +126,42 @@ reply_cap_value() {
   printf '%s' "$cap"
 }
 
+# The cap for a reply Rio will hear through Agent Bar, which reads it aloud word for
+# word: one word under the limit where turn-end/dispatch skips the summarizer, so change
+# both together. Fails when his latest message came from anywhere else, or the narration
+# length has no word limit. An agent's message is not his, so a worker reporting back keeps
+# the channel he last used.
+#
+# The transcript looks the same either way; only T3's database tells them apart, by the
+# `agent-bar:` message id that agent-bar's server/lib/desks.js sends. No database, or a
+# session T3 does not run, means not Agent Bar.
+reply_spoken_cap() {
+  . "$HOME/scripts/agent-hooks-env.sh"
+  case "${AGENT_NARRATE_DEPTH:-}" in
+    tiny) _sc_cap=19 ;;
+    brief) _sc_cap=49 ;;
+    *) return 1 ;;
+  esac
+  case "${AGENT_SESSION_ID:-}" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+  _sc_db="$HOME/.t3/userdata/statev2.sqlite"
+  [ -f "$_sc_db" ] || return 1
+  _sc_hit="$(sqlite3 -readonly -cmd '.timeout 1000' "$_sc_db" "
+    SELECT message_id LIKE 'agent-bar:%'
+      FROM orchestration_v2_projection_messages
+     WHERE thread_id IN (
+             SELECT thread_id FROM orchestration_v2_projection_provider_threads
+              WHERE json_extract(payload_json, '\$.nativeThreadRef.nativeId') = '$AGENT_SESSION_ID')
+       AND role = 'user'
+       AND json_extract(payload_json, '\$.createdBy') = 'user'
+       AND json_extract(payload_json, '\$.scheduledTaskId') IS NULL
+     ORDER BY created_at DESC LIMIT 1")" || {
+    echo "reply-cap: T3's database did not say where Rio's message came from" >&2
+    return 1
+  }
+  [ "$_sc_hit" = 1 ] || return 1
+  printf '%s' "$_sc_cap"
+}
+
 # Prose words in a reply. Fenced code blocks and markdown table rows are
 # excluded: Rio wants structured output, and the cap prices prose only (L-0063).
 reply_prose_words() {
@@ -147,6 +183,7 @@ reply_will_bounce() {
   export AGENT_SESSION_ID
   cap="$(reply_cap_value)" || return 1
   REPLY_SHORT_ASK=0
+  full_cap="$cap"
   prompt="$(reply_last_prompt "$payload")"
   if [ -n "$prompt" ] && [ "$SHORT_ASK_CAP" -lt "$cap" ] \
      && [ "$(printf '%s' "$prompt" | wc -w | tr -d ' ')" -le "$SHORT_ASK_WORDS" ]; then
@@ -171,6 +208,19 @@ reply_will_bounce() {
   [ -n "$reply" ] || return 1
 
   words="$(reply_prose_words "$reply")"
+  REPLY_SPOKEN=0
+  # The spoken cap prices only the answer. The whole reply keeps the normal cap, even on a
+  # short ask, so there is always room for what Rio must hear.
+  if spoken_cap="$(reply_spoken_cap)" && [ "$spoken_cap" -lt "$full_cap" ]; then
+    REPLY_SHORT_ASK=0
+    cap="$full_cap"
+    answer="$(reply_prose_words "$(printf '%s' "$reply" | "$HOME/scripts/narration-answer")")"
+    if [ "$answer" -gt "$spoken_cap" ]; then
+      cap="$spoken_cap"
+      words="$answer"
+      REPLY_SPOKEN=1
+    fi
+  fi
   [ "$words" -gt "$cap" ] || return 1
 
   REPLY_WORDS="$words"

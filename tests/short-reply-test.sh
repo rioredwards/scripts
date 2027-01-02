@@ -38,12 +38,15 @@ expect desk "$(printf -- '---\n🔄 Trimmed reply:\n\n- one\n- two')" "$(printf 
 for limit in tiny:20 brief:50 balanced:100 deep:100; do
   printf 'AGENT_NARRATE_DEPTH=%s\n' "${limit%:*}" > "$sr/agent-hooks-env.sh"
   expect desk "$(words $((${limit#*:} - 1)))" "$(words $((${limit#*:} - 1)) | sed 's/ $/./')"
+  expect desk "$(printf -- '---\n🔄 Trimmed reply:\n\n'; words $((${limit#*:} - 1)))" "$(words $((${limit#*:} - 1)) | sed 's/ $/./')"
   expect desk "$(words "${limit#*:}")" rewritten
 done
+printf 'AGENT_NARRATE_DEPTH=tiny\n' > "$sr/agent-hooks-env.sh"
+expect desk "$(printf '🚨 %s\n\nDone.\n\nAlso: two risks.' "$(words 60)")" "$(printf '%s\n\nDone.\n\nAlso: two risks.' "$(words 60 | sed 's/ $/./')")"
 expect desk "$(printf 'Run this:\n```\nls\n```')" rewritten
 expect worker 'Done.' rewritten
 AGENT_NARRATE_EXTRA_FACT='Type: a plan'; export AGENT_NARRATE_EXTRA_FACT
 expect desk 'Short plan.' rewritten
 unset AGENT_NARRATE_EXTRA_FACT
-[ "$(grep -c read-as-written "$HOME/.cache/note-on-turn/perf.log")" -eq 6 ] || { echo "FAIL: marks"; exit 1; }
+[ "$(grep -c read-as-written "$HOME/.cache/note-on-turn/perf.log")" -eq 11 ] || { echo "FAIL: marks"; exit 1; }
 echo PASS

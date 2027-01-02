@@ -1,0 +1,21 @@
+#!/bin/sh
+# narration-answer: the part of a spoken reply that counts toward its word limit.
+#
+# stdin:  a desk's reply.
+# stdout: the same reply without what Rio must hear whatever its length:
+#         - paragraphs that start with 🚨 (critical) or ❓ (a decision for him)
+#         - a last line of 12 words or fewer starting `Also:`, naming what was left out
+#
+# reply-cap-lib.sh and turn-end/dispatch both count with this, so a reply that passes
+# the cap is also read aloud whole.
+set -eu
+
+case "${1:-}" in
+  -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+
+perl -CSD -Mutf8 -0777 -pe '
+  s/\s+\z/\n/;
+  s{^[ \t>*-]*Also:\**[ \t]*([^\n]*)\n\z}{my ($line, @topics) = ($&, split " ", $1); @topics > 11 ? $line : ""}me;
+  s/(?:\A|(?<=\n\n))[ \t>*-]*[🚨❓].*?(?=\n\n|\z)//gs;
+'
