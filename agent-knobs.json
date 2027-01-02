@@ -10,7 +10,7 @@
     { "name": "loc-budget", "aliases": ["budget"], "key": "AGENT_LOC_BUDGET", "kind": "toggle", "doc": "enforce `agent-budget` LOC gates" },
     { "name": "spin-check", "aliases": ["spin"], "key": "AGENT_SPIN_CHECK", "kind": "toggle", "doc": "every 20 tool calls, ask the agent for a fresh reviewer to check its direction" },
 
-    { "name": "narrate-depth", "aliases": ["depth"], "key": "AGENT_NARRATE_DEPTH", "kind": "value", "doc": "brief | balanced | deep" },
+    { "name": "narrate-depth", "aliases": ["depth"], "key": "AGENT_NARRATE_DEPTH", "kind": "value", "doc": "length of the spoken and texted summary: tiny (under 20 words) | brief (under 50) | balanced | deep" },
     { "name": "speak-engine", "key": "AGENT_SPEAK_ENGINE", "kind": "value", "doc": "say | grok" },
     { "name": "audio-engine", "key": "AGENT_AUDIO_FILE_ENGINE", "kind": "value", "doc": "grok | say" },
     { "name": "audio-ttl", "key": "AGENT_AUDIO_FILE_TTL_MIN", "kind": "value", "doc": "auto-off after N min (0 = never)" },

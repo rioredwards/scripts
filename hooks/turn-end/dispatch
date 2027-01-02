@@ -122,21 +122,21 @@ trap cleanup EXIT
 # lead-in instead of guessing at them. Never fails; an empty block just means
 # the narration opens without orientation.
 #
-# Depth rides in as one more fact: the same brief|balanced|deep level the
+# Depth rides in as one more fact: the same kind of level the
 # Raycast summarizer and content-pipeline already pass. The `narrate-turn`
 # prompt has always honored a `Depth` fact; this hook was the only producer
 # never sending one. Length is not just a reading cost: synthesis time tracks
 # it, measured at 41s for a long turn against 6s for a short one.
 #
 # `balanced` and unset are the same instruction to the prompt (use the length
-# the content deserves), so only brief and deep are worth a fact. An unknown
+# the content deserves), so only tiny, brief and deep are worth a fact. An unknown
 # value is dropped and logged rather than passed through as a fact the model
 # would quietly ignore.
 depth="${AGENT_NARRATE_DEPTH:-}"
 case "$depth" in
-  brief|deep) : ;;
+  tiny|brief|deep) : ;;
   ''|balanced) depth="" ;;
-  *) printf '%s\tignoring AGENT_NARRATE_DEPTH=%s (want brief|balanced|deep)\n' \
+  *) printf '%s\tignoring AGENT_NARRATE_DEPTH=%s (want tiny|brief|balanced|deep)\n' \
        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$depth" >>"$log_dir/summarize.err"
      depth="" ;;
 esac
