@@ -332,6 +332,17 @@ case "${degraded:+skip}${AGENT_AUDIO_FILE}" in
     ;;
 esac
 
+# Audio clips are for Rio's desks only, the threads named "... Desk]". Every other
+# session gets no clip; its text and web view are unchanged.
+if [ -n "$audio_wanted" ]; then
+  thread_name=""
+  case "${HOOK_AGENT:-}" in
+    claude) thread_name="$(grep '^{"type":"custom-title"' "${HOOK_TRANSCRIPT_PATH:-}" | tail -n 1 | jq -r '.customTitle')" ;;
+    codex) thread_name="$(jq -r --arg id "${HOOK_SESSION_ID:-}" 'select(.id == $id) | .thread_name' "$HOME/.codex/session_index.jsonl" | tail -n 1)" ;;
+  esac
+  case "$thread_name" in *"Desk]") ;; *) audio_wanted="" ;; esac
+fi
+
 # Pop the turn's summary in a web view window when the webview toggle is on.
 # The page renders the same narration the phone and the audio are made from, so
 # the surfaces always agree: and now carries the turn's clip in a player, so
