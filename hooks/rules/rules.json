@@ -319,7 +319,7 @@
       },
       "unless": "RIO_DRAFT_OK=1",
       "do": "deny",
-      "text": "BLOCKED: Rio never wants a PR opened as a draft unless he asked for one in this conversation. Re-run without `--draft`/`-d`. If he did explicitly ask, prefix the command with `RIO_DRAFT_OK=1 `."
+      "text": "BLOCKED: this opens a draft PR. `core:ship` says when a draft is right. If it is, prefix the command with `RIO_DRAFT_OK=1 `. If not, re-run without `--draft`/`-d`."
     },
     {
       "id": "no-draft-pr-structured",
@@ -329,7 +329,7 @@
         "content": "\"draft\"[[:space:]]*:[[:space:]]*true([[:space:]]*[,}])"
       },
       "do": "deny",
-      "text": "BLOCKED: Rio permits draft PRs only when he explicitly asks for one. Create this PR with draft disabled. If Rio explicitly asked for a draft, use the CLI with the documented RIO_DRAFT_OK=1 prefix."
+      "text": "BLOCKED: this opens a draft PR. `core:ship` says when a draft is right. If it is, use the CLI with the RIO_DRAFT_OK=1 prefix. If not, create this PR with draft disabled."
     },
     {
       "id": "no-piped-git-push",
@@ -578,7 +578,7 @@
       },
       "unless": "(?i)why you:",
       "do": "remind",
-      "text": "Your reply puts a decision to Rio. Only decision ladder step 4 (versions built and running, his pick queued, work continues) or step 5 (hard to undo, a big rewrite if wrong, risky: merge, spend, prod data, lost work, or a load-bearing departure from the standard) may reach him, plus a yes a skill or rule requires before work starts (captain's contract, plan approval, big-work scope). Tiny and easy to undo? Make the obvious call, label it in the code if off-standard, and report it in one line. A real step 4, step 5, or required yes? Keep it, add a plain `Why you: <reason>` line, and give your pick plus 1-2 alternatives. This bounce is never his yes: work that waits on his approval keeps waiting, and a confused reply from him means explain again, not start. Headless step 5 goes to the ask queue instead. Not a question at all? Drop the ❓."
+      "text": "Your reply puts a decision to Rio. Only decision ladder step 4 (versions built and running, his pick queued, work continues) or step 5 (hard to undo, a big rewrite if wrong, risky: merge, spend, prod data, lost work, or a load-bearing departure from the standard) may reach him, plus a yes a skill or rule requires before work starts (plan approval, big-work scope). Tiny and easy to undo? Make the obvious call, label it in the code if off-standard, and report it in one line. A real step 4, step 5, or required yes? Keep it, add a plain `Why you: <reason>` line, and give your pick plus 1-2 alternatives. This bounce is never his yes: work that waits on his approval keeps waiting, and a confused reply from him means explain again, not start. Headless step 5 goes to the ask queue instead. Not a question at all? Drop the ❓."
     },
     {
       "id": "away-no-questions",

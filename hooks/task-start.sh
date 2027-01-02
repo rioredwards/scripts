@@ -36,7 +36,7 @@ if [ -n "$CWD" ] && [ -d "$CWD" ] && git -C "$CWD" rev-parse --git-dir >/dev/nul
 fi
 
 . "$HOME/scripts/hooks/lib/sesh-first.sh"
-TASK="If this message starts a task or needs information you don't have (follow-ups too): ${SESH_FIRST} Not for replies or questions about this session alone. Substantial task: use \`/core:captain\` by default; the captain coordinates workers through \`core:loop\`. Tiny, specific task: handle it directly."
+TASK="If this message starts a task or needs information you don't have (follow-ups too): ${SESH_FIRST} Not for replies or questions about this session alone. Substantial task: use \`/core:loop\` by default and delegate the work. Tiny, specific task: handle it directly."
 # Headless Codex runs (scheduled automations, `codex exec`): the prompt is the whole spec, and
 # sesh made nightly jobs copy their previous run instead of judging fresh (janitor, 2026-12-08).
 TRANSCRIPT="$(printf '%s' "$INPUT" | jq -r '.transcript_path // ""' 2>/dev/null)"

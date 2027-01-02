@@ -26,8 +26,8 @@ hook_is_delegate "$INPUT" && exit 0
 if [ -n "$reset_failed" ]; then
   cat <<'EOF'
 Could not reset the context reminders. For a new task or a follow-up that needs past context,
-start with utils:sesh, then core:explore for non-trivial research or diagnosis. Use core:captain
-and core:loop for substantial work, and handle tiny tasks directly.
+start with utils:sesh, then core:explore for non-trivial research or diagnosis. Use core:loop
+for substantial work, and handle tiny tasks directly.
 EOF
 fi
 

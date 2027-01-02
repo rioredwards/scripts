@@ -1,6 +1,6 @@
 #!/bin/sh
 # Trial review: 2026-12-11. Keep if one real handoff bounces, then starts
-# with a brief Captain prompt after acknowledgment.
+# with a brief core:loop prompt after acknowledgment.
 set -eu
 
 payload="$(cat)"
@@ -17,7 +17,7 @@ if rmdir "$ack" 2>/dev/null; then
   exit 0
 fi
 
-message="Keep the new chat's prompt brief. Name the goal, point to the issue or source, and ask it to use core:captain. Leave the plan and assumptions for the receiving agent to work out in Explore. If this conversation matters, point it to the chat so it can read the original context.
+message="Keep the new chat's prompt brief. Name the goal, point to the issue or source, and ask it to use core:loop. Leave the plan and assumptions for the receiving agent to work out in Explore. If this conversation matters, point it to the chat so it can read the original context.
 
 After reviewing the prompt, run: mkdir -m 700 $ack
 Then retry the tool call. The acknowledgment is used once."

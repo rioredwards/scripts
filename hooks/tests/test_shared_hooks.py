@@ -176,9 +176,9 @@ class SharedHooks(unittest.TestCase):
         self.assertNotIn('--light', c)
         self.assertIn('skill name, not a shell command', c)
         self.assertIn('`session-handoff`', c)
-        # Rio's global rule: substantial work goes to the captain, who runs core:loop.
-        self.assertIn('/core:captain', c)
-        self.assertIn('`core:loop`', c)
+        # Rio's global rule: substantial work goes to core:loop.
+        self.assertIn('/core:loop', c)
+        self.assertNotIn('captain', c)
         r = self.run_hook('task-start.sh', {'session_id': 's', 'prompt': 'x', 'agent_id': 'sub'})
         self.assertEqual(r.stdout, '')
         r = self.run_hook('task-start.sh', {'session_id': 's', 'prompt': '<task-notification>done</task-notification>'})

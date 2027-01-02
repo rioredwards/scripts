@@ -21,7 +21,7 @@ output="$(run spawn_agent "$turn")"
 run "$create" "$turn" | jq -e --arg ack "$ack" '
   .hookSpecificOutput
   | .permissionDecision == "deny"
-    and (.permissionDecisionReason | contains("core:captain"))
+    and (.permissionDecisionReason | contains("core:loop"))
     and (.permissionDecisionReason | contains($ack))
 ' >/dev/null
 
