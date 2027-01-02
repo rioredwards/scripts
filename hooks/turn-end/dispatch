@@ -159,6 +159,96 @@ esac
 is_desk=""
 case "$thread_name" in *"Desk]") is_desk=1 ;; esac
 
+# Write a local audio file of the summary into the agent-audio dir when the
+# audio-file toggle is on (replaces the old phone Shortcut). Self-detaches.
+#
+# Self-expiring: if the toggle has been on longer than AGENT_AUDIO_FILE_TTL_MIN
+# (default 60), auto-disable it and text Rio: a forgotten toggle otherwise
+# burns TTS credits all day. The switch-on time is stamped by `agent-toggle` as
+# AGENT_AUDIO_FILE_SINCE; if it's missing (enabled before this guard, or via the
+# profile default), we stamp it now so the cap always applies. TTL_MIN=0 disables.
+#
+# This block only DECIDES. The synth itself runs in the detached chain below,
+# because the web view now waits on its result.
+AGENT_AUDIO_FILE="${AGENT_AUDIO_FILE:-off}"
+audio_wanted=""
+case "$AGENT_AUDIO_FILE" in
+  on|1|true|yes)
+    ttl_min="${AGENT_AUDIO_FILE_TTL_MIN:-60}"
+    case "$ttl_min" in ''|*[!0-9]*) ttl_min=60 ;; esac
+    since="${AGENT_AUDIO_FILE_SINCE:-}"
+    case "$since" in *[!0-9]*) since="" ;; esac
+    if [ "$ttl_min" -eq 0 ]; then
+      audio_wanted=1
+    elif [ -z "$since" ]; then
+      "$scripts_root/agent-toggle" audio on >/dev/null 2>&1 || true
+      audio_wanted=1
+    elif [ "$(( $(date +%s) - since ))" -gt "$(( ttl_min * 60 ))" ]; then
+      "$scripts_root/agent-toggle" audio off >/dev/null 2>&1 || true
+      printf '🔇 Agent audio auto-off after %sm on %s (forgotten toggle, TTS credits saved)' "$ttl_min" "$(hostname -s)" \
+        | "$scripts_root/sc" text-phone >/dev/null 2>&1 || true
+    else
+      audio_wanted=1
+    fi
+    ;;
+esac
+
+# Audio clips are for Rio's desks only. Every other session gets no clip; its text and
+# web view are unchanged.
+[ -n "$is_desk" ] || audio_wanted=""
+
+# Pop the turn's summary in a web view window when the webview toggle is on.
+# The page renders the same narration the phone and the audio are made from, so
+# the surfaces always agree: and now carries the turn's clip in a player, so
+# reading it and listening to it are one window instead of two arrivals.
+#
+# Deliberately NOT gated on `degraded`: the other surfaces skip a failure
+# because narrating an error string wastes TTS, but a page costs nothing and
+# putting the ⚠️ on screen is the fastest way for Rio to notice the summarizer
+# broke.
+#
+# Also not host-gated the way audio is: the window opens on whichever machine ran
+# the turn, unless AGENT_WEBVIEW_HOST names another one to ship the page to (the
+# ssh'd-into-the-mini case: webview-note handles it).
+#
+# Decision only, same as the audio block; the chain below does the work.
+AGENT_WEBVIEW="${AGENT_WEBVIEW:-off}"
+webview_wanted=""
+# Self-expiring on the same pattern as the audio toggle: a window that keeps
+# appearing on every turn a week after it was useful is noise. No phone text on
+# expiry (unlike audio, which is protecting spend): this is a GUI surface, and
+# it stopping is self-evident to whoever is sitting in front of it.
+case "$AGENT_WEBVIEW" in
+  on|1|true|yes)
+    wv_ttl_min="${AGENT_WEBVIEW_TTL_MIN:-60}"
+    case "$wv_ttl_min" in ''|*[!0-9]*) wv_ttl_min=60 ;; esac
+    wv_since="${AGENT_WEBVIEW_SINCE:-}"
+    case "$wv_since" in *[!0-9]*) wv_since="" ;; esac
+    if [ "$wv_ttl_min" -eq 0 ]; then
+      webview_wanted=1
+    elif [ -z "$wv_since" ]; then
+      "$scripts_root/agent-toggle" webview on >/dev/null 2>&1 || true
+      webview_wanted=1
+    elif [ "$(( $(date +%s) - wv_since ))" -gt "$(( wv_ttl_min * 60 ))" ]; then
+      "$scripts_root/agent-toggle" webview off >/dev/null 2>&1 || true
+      printf '%s\twebview auto-off after %sm\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$wv_ttl_min" >>"$log_dir/webview-note.log"
+    else
+      webview_wanted=1
+    fi
+    ;;
+esac
+
+# Text the summary to Rio's phone when the text toggle is on. Background, so a
+# flaky Shortcuts run can never take the audio or the web view down with it.
+AGENT_TEXT="${AGENT_TEXT:-on}"
+text_wanted=""
+case "$AGENT_TEXT" in on|1|true|yes) text_wanted=1 ;; esac
+
+# Nothing will use a summary: stop before paying for one.
+case "$AGENT_SPEAK" in on|1|true|yes) speak_wanted=1 ;; *) speak_wanted="" ;; esac
+[ -n "$text_wanted$audio_wanted$webview_wanted$speak_wanted" ] || exit 0
+
 ctx_tmp="$(mktemp)"
 # Adapters that know something narration-context can't (e.g. the ExitPlanMode
 # hook framing a plan as "awaiting approval") pass it through this var. Same
@@ -328,92 +418,10 @@ fi
 
 # Speak the summary aloud when the voice toggle is on. Uses the emoji-stripped
 # text: a speech engine either skips an emoji or reads its name out loud.
-# Skipped when degraded: the phone text already carried the failure; there is no
-# reason to spend TTS on an error string.
-case "${degraded:+skip}${AGENT_SPEAK}" in
-  on|1|true|yes) printf '%s' "$spoken" | "$scripts_root/hooks/turn-end/speak-note" ;;
-esac
-
-# Write a local audio file of the summary into the agent-audio dir when the
-# audio-file toggle is on (replaces the old phone Shortcut). Self-detaches.
-#
-# Self-expiring: if the toggle has been on longer than AGENT_AUDIO_FILE_TTL_MIN
-# (default 60), auto-disable it and text Rio: a forgotten toggle otherwise
-# burns TTS credits all day. The switch-on time is stamped by `agent-toggle` as
-# AGENT_AUDIO_FILE_SINCE; if it's missing (enabled before this guard, or via the
-# profile default), we stamp it now so the cap always applies. TTL_MIN=0 disables.
-#
-# This block only DECIDES. The synth itself runs in the detached chain below,
-# because the web view now waits on its result.
-AGENT_AUDIO_FILE="${AGENT_AUDIO_FILE:-off}"
-audio_wanted=""
-# Same reasoning as speak-note: never synthesize audio of a failure string.
-case "${degraded:+skip}${AGENT_AUDIO_FILE}" in
-  on|1|true|yes)
-    ttl_min="${AGENT_AUDIO_FILE_TTL_MIN:-60}"
-    case "$ttl_min" in ''|*[!0-9]*) ttl_min=60 ;; esac
-    since="${AGENT_AUDIO_FILE_SINCE:-}"
-    case "$since" in *[!0-9]*) since="" ;; esac
-    if [ "$ttl_min" -eq 0 ]; then
-      audio_wanted=1
-    elif [ -z "$since" ]; then
-      "$scripts_root/agent-toggle" audio on >/dev/null 2>&1 || true
-      audio_wanted=1
-    elif [ "$(( $(date +%s) - since ))" -gt "$(( ttl_min * 60 ))" ]; then
-      "$scripts_root/agent-toggle" audio off >/dev/null 2>&1 || true
-      printf '🔇 Agent audio auto-off after %sm on %s (forgotten toggle, TTS credits saved)' "$ttl_min" "$(hostname -s)" \
-        | "$scripts_root/sc" text-phone >/dev/null 2>&1 || true
-    else
-      audio_wanted=1
-    fi
-    ;;
-esac
-
-# Audio clips are for Rio's desks only. Every other session gets no clip; its text and
-# web view are unchanged.
-[ -n "$is_desk" ] || audio_wanted=""
-
-# Pop the turn's summary in a web view window when the webview toggle is on.
-# The page renders the same narration the phone and the audio are made from, so
-# the surfaces always agree: and now carries the turn's clip in a player, so
-# reading it and listening to it are one window instead of two arrivals.
-#
-# Deliberately NOT gated on `degraded`: the other surfaces skip a failure
-# because narrating an error string wastes TTS, but a page costs nothing and
-# putting the ⚠️ on screen is the fastest way for Rio to notice the summarizer
-# broke.
-#
-# Also not host-gated the way audio is: the window opens on whichever machine ran
-# the turn, unless AGENT_WEBVIEW_HOST names another one to ship the page to (the
-# ssh'd-into-the-mini case: webview-note handles it).
-#
-# Decision only, same as the audio block; the chain below does the work.
-AGENT_WEBVIEW="${AGENT_WEBVIEW:-off}"
-webview_wanted=""
-# Self-expiring on the same pattern as the audio toggle: a window that keeps
-# appearing on every turn a week after it was useful is noise. No phone text on
-# expiry (unlike audio, which is protecting spend): this is a GUI surface, and
-# it stopping is self-evident to whoever is sitting in front of it.
-case "$AGENT_WEBVIEW" in
-  on|1|true|yes)
-    wv_ttl_min="${AGENT_WEBVIEW_TTL_MIN:-60}"
-    case "$wv_ttl_min" in ''|*[!0-9]*) wv_ttl_min=60 ;; esac
-    wv_since="${AGENT_WEBVIEW_SINCE:-}"
-    case "$wv_since" in *[!0-9]*) wv_since="" ;; esac
-    if [ "$wv_ttl_min" -eq 0 ]; then
-      webview_wanted=1
-    elif [ -z "$wv_since" ]; then
-      "$scripts_root/agent-toggle" webview on >/dev/null 2>&1 || true
-      webview_wanted=1
-    elif [ "$(( $(date +%s) - wv_since ))" -gt "$(( wv_ttl_min * 60 ))" ]; then
-      "$scripts_root/agent-toggle" webview off >/dev/null 2>&1 || true
-      printf '%s\twebview auto-off after %sm\n' \
-        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$wv_ttl_min" >>"$log_dir/webview-note.log"
-    else
-      webview_wanted=1
-    fi
-    ;;
-esac
+# Neither this nor the clip runs when degraded: the phone text already carried the
+# failure; there is no reason to spend TTS on an error string.
+[ -z "$degraded" ] || { speak_wanted=""; audio_wanted=""; }
+[ -z "$speak_wanted" ] || printf '%s' "$spoken" | "$scripts_root/hooks/turn-end/speak-note"
 
 # The page payload, built here rather than in the chain: HOOK_CWD's repo lookup
 # and the timestamp belong to the turn, not to whenever the synth happens to
@@ -434,11 +442,6 @@ if [ -n "$webview_wanted" ]; then
     '{summary:$summary, agent:$agent, repo_name:$repo_name, created_at:$created_at} + $merge')"
 fi
 
-# Text the summary to Rio's phone when the text toggle is on. Background, so a
-# flaky Shortcuts run can never take the audio or the web view down with it.
-AGENT_TEXT="${AGENT_TEXT:-on}"
-text_wanted=""
-case "$AGENT_TEXT" in on|1|true|yes) text_wanted=1 ;; esac
 send_text() {
   { printf '%s' "$1" \
       | "$scripts_root/sc" text-phone >/dev/null 2>>"$log_dir/summarize.err" \
