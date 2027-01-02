@@ -161,7 +161,7 @@ extra_fact="${AGENT_NARRATE_EXTRA_FACT:-}"
 # and a short reply gains little from it. Code blocks and tables still get rewritten,
 # because they can't be read aloud.
 read_as_written=""
-if [ -n "$is_desk" ] && [ -z "$depth$extra_fact" ] &&
+if [ -n "$is_desk" ] && [ -z "$extra_fact" ] &&
    [ "$(printf '%s' "$text" | wc -w)" -lt 100 ] &&
    ! printf '%s\n' "$text" | grep -qE '^[[:space:]]*(```|\|)'; then
   read_as_written=1

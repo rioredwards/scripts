@@ -13,7 +13,8 @@ sr="$tmp/scripts"; export SCRIPTS="$sr"
 mkdir -p "$sr/hooks/turn-end"
 cp "$repo/hooks/turn-end/dispatch" "$sr/hooks/turn-end/"
 cp "$repo"/narration-* "$sr/"
-printf '#!/bin/sh\n' > "$sr/agent-hooks-env.sh"
+# Rio's profile sets a depth on every turn, so a depth alone must not force the rewrite.
+printf 'AGENT_NARRATE_DEPTH=brief\n' > "$sr/agent-hooks-env.sh"
 printf '#!/bin/sh\necho "Project: x"\n' > "$sr/narration-context"
 printf '#!/bin/sh\ncat >/dev/null; printf "TITLE: t\\n\\nrewritten\\n"\n' > "$sr/aitt"
 printf '#!/bin/sh\ncat > "%s/spoken"\n' "$tmp" > "$sr/hooks/turn-end/speak-note"
@@ -37,5 +38,8 @@ expect desk "$(printf -- '---\n🔄 Trimmed reply:\n\n- one\n- two')" "$(printf 
 expect desk "$(words 100)" rewritten
 expect desk "$(printf 'Run this:\n```\nls\n```')" rewritten
 expect worker 'Done.' rewritten
+AGENT_NARRATE_EXTRA_FACT='Type: a plan'; export AGENT_NARRATE_EXTRA_FACT
+expect desk 'Short plan.' rewritten
+unset AGENT_NARRATE_EXTRA_FACT
 [ "$(grep -c read-as-written "$HOME/.cache/note-on-turn/perf.log")" -eq 2 ] || { echo "FAIL: marks"; exit 1; }
 echo PASS
